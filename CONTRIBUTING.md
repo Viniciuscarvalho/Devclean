@@ -65,9 +65,10 @@ These are invariants. A change that weakens one will not be merged.
 macOS runner minutes cost about 10x those of Linux, so CI is split on purpose:
 
 - `ci.yml` (Linux, ~1 min): syntax check, ShellCheck, `tests/smoke.sh`. Runs on every PR.
-- `macos.yml` (macOS): builds the app. Runs only when `Sources/`, `Resources/`, `Package.swift` or the build
-  scripts change, on pushes to `main`, or manually (Actions > macOS build > Run workflow). It has a 12-minute
-  timeout and cancels superseded runs.
+- `macos.yml` (macOS): builds the app. It does **not** run on pull requests. It runs on pushes to `main` that
+  change `Sources/`, `Resources/`, `Package.swift` or the build scripts, or manually (Actions > macOS build >
+  Run workflow). It has a 12-minute timeout and cancels superseded runs. Contributors should run
+  `scripts/build-app.sh` locally before opening a PR.
 - `release.yml`: only on `v*` tags.
 
 The repository uses SHA-256 git objects, which `actions/checkout` does not support yet, so the workflows

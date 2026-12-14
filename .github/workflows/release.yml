@@ -11,7 +11,7 @@ permissions:
 
 jobs:
   release:
-    runs-on: macos-14
+    runs-on: macos-latest
     timeout-minutes: 15
     steps:
       # Este repositório usa objetos SHA-256, que o actions/checkout ainda não suporta.

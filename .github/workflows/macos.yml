@@ -1,17 +1,10 @@
 name: macOS build
 
-# Runner de macOS é caro em minutos. Este workflow só roda quando algo que entra no app muda,
-# ou manualmente (Actions > macOS build > Run workflow).
+# Runner de macOS é caro em minutos, então NÃO roda em pull requests.
+# Roda quando algo que entra no app muda na main, ou manualmente
+# (Actions > macOS build > Run workflow).
 
 on:
-  pull_request:
-    paths:
-      - "Sources/**"
-      - "Package.swift"
-      - "Resources/**"
-      - "scripts/build-app.sh"
-      - "scripts/devclean-watch.sh"
-      - ".github/workflows/macos.yml"
   push:
     branches: [main]
     paths:
@@ -32,18 +25,15 @@ concurrency:
 jobs:
   app:
     name: Build DevClean.app
-    runs-on: macos-14
+    runs-on: macos-latest
     timeout-minutes: 12
     steps:
       # Este repositório usa objetos SHA-256, que o actions/checkout ainda não suporta.
       - name: Checkout
-        env:
-          PR_NUMBER: ${{ github.event.pull_request.number }}
         run: |
           git init -q --object-format=sha256 .
           git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
-          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then REF="refs/pull/${PR_NUMBER}/head"; else REF="$GITHUB_SHA"; fi
-          git fetch -q --depth=1 origin "$REF"
+          git fetch -q --depth=1 origin "$GITHUB_SHA"
           git checkout -q FETCH_HEAD
       - name: Build DevClean.app
         run: scripts/build-app.sh
