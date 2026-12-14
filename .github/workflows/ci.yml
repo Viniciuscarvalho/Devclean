@@ -1,0 +1,52 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  scripts:
+    name: Shell scripts (lint + tests)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Syntax check
+        run: |
+          for f in scripts/*.sh tests/*.sh Resources/make-icon.sh; do
+            echo "bash -n $f"; bash -n "$f"
+          done
+      - name: ShellCheck
+        run: shellcheck -s bash --severity=warning scripts/*.sh tests/*.sh Resources/make-icon.sh
+      - name: Smoke tests (fake HOME)
+        run: tests/smoke.sh
+
+  app:
+    name: Build the app (macOS)
+    runs-on: macos-14
+    steps:
+      - uses: actions/checkout@v4
+      - name: Swift version
+        run: swift --version
+      - name: Build DevClean.app
+        run: scripts/build-app.sh
+      - name: Check the bundle
+        run: |
+          test -x build/DevClean.app/Contents/MacOS/DevClean
+          test -f build/DevClean.app/Contents/Resources/devclean-watch.sh
+          test -f build/DevClean.app/Contents/Resources/AppIcon.icns
+          /usr/libexec/PlistBuddy -c "Print :CFBundleShortVersionString" build/DevClean.app/Contents/Info.plist
+          codesign --verify --verbose build/DevClean.app
+      - name: Upload the app
+        uses: actions/upload-artifact@v4
+        with:
+          name: DevClean-app
+          path: build/DevClean.app
+          if-no-files-found: error
