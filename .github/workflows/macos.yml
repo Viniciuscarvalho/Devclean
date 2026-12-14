@@ -1,0 +1,55 @@
+name: macOS build
+
+# Runner de macOS é caro em minutos. Este workflow só roda quando algo que entra no app muda,
+# ou manualmente (Actions > macOS build > Run workflow).
+
+on:
+  pull_request:
+    paths:
+      - "Sources/**"
+      - "Package.swift"
+      - "Resources/**"
+      - "scripts/build-app.sh"
+      - "scripts/devclean-watch.sh"
+      - ".github/workflows/macos.yml"
+  push:
+    branches: [main]
+    paths:
+      - "Sources/**"
+      - "Package.swift"
+      - "Resources/**"
+      - "scripts/build-app.sh"
+      - "scripts/devclean-watch.sh"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: macos-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  app:
+    name: Build DevClean.app
+    runs-on: macos-14
+    timeout-minutes: 12
+    steps:
+      # Este repositório usa objetos SHA-256, que o actions/checkout ainda não suporta.
+      - name: Checkout
+        env:
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          git init -q --object-format=sha256 .
+          git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then REF="refs/pull/${PR_NUMBER}/head"; else REF="$GITHUB_SHA"; fi
+          git fetch -q --depth=1 origin "$REF"
+          git checkout -q FETCH_HEAD
+      - name: Build DevClean.app
+        run: scripts/build-app.sh
+      - name: Check the bundle
+        run: |
+          test -x build/DevClean.app/Contents/MacOS/DevClean
+          test -f build/DevClean.app/Contents/Resources/devclean-watch.sh
+          test -f build/DevClean.app/Contents/Resources/AppIcon.icns
+          codesign --verify --verbose build/DevClean.app

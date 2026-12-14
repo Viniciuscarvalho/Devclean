@@ -12,8 +12,15 @@ permissions:
 jobs:
   release:
     runs-on: macos-14
+    timeout-minutes: 15
     steps:
-      - uses: actions/checkout@v4
+      # Este repositório usa objetos SHA-256, que o actions/checkout ainda não suporta.
+      - name: Checkout
+        run: |
+          git init -q --object-format=sha256 .
+          git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
+          git fetch -q --depth=1 origin "$GITHUB_SHA"
+          git checkout -q FETCH_HEAD
 
       - name: Version from the tag
         run: |

@@ -60,6 +60,19 @@ These are invariants. A change that weakens one will not be merged.
 6. **Dry run first.** The CLI changes nothing without `--apply`; the app asks before deleting.
 7. **No telemetry, no network** except tools the user already has (`git`, `xcrun`, `docker`).
 
+## CI cost
+
+macOS runner minutes cost about 10x those of Linux, so CI is split on purpose:
+
+- `ci.yml` (Linux, ~1 min): syntax check, ShellCheck, `tests/smoke.sh`. Runs on every PR.
+- `macos.yml` (macOS): builds the app. Runs only when `Sources/`, `Resources/`, `Package.swift` or the build
+  scripts change, on pushes to `main`, or manually (Actions > macOS build > Run workflow). It has a 12-minute
+  timeout and cancels superseded runs.
+- `release.yml`: only on `v*` tags.
+
+The repository uses SHA-256 git objects, which `actions/checkout` does not support yet, so the workflows
+check out with plain `git` commands. Keep that when adding workflows.
+
 ## Pull requests
 
 - Keep them small and focused.
