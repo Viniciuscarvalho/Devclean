@@ -1,0 +1,42 @@
+name: CI
+
+# Barato de propósito: só Linux (minutos de macOS custam ~10x mais).
+# O build do app no macOS fica em macos.yml e só roda quando o código dele muda.
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  scripts:
+    name: Shell scripts (lint + tests)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      # Este repositório usa objetos SHA-256, que o actions/checkout ainda não suporta.
+      - name: Checkout
+        env:
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          git init -q --object-format=sha256 .
+          git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then REF="refs/pull/${PR_NUMBER}/head"; else REF="$GITHUB_SHA"; fi
+          git fetch -q --depth=1 origin "$REF"
+          git checkout -q FETCH_HEAD
+      - name: Syntax check
+        run: |
+          for f in scripts/*.sh tests/*.sh Resources/make-icon.sh; do
+            echo "bash -n $f"; bash -n "$f"
+          done
+      - name: ShellCheck
+        run: shellcheck -s bash --severity=warning scripts/*.sh tests/*.sh Resources/make-icon.sh
+      - name: Smoke tests (fake HOME)
+        run: tests/smoke.sh

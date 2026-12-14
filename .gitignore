@@ -1,0 +1,15 @@
+# SwiftPM / build
+.build/
+.swiftpm/
+build/
+DerivedData/
+*.xcodeproj/xcuserdata/
+xcuserdata/
+
+# macOS
+.DS_Store
+
+# Artefatos de release e arquivos locais
+*.zip
+*.sha256
+.devclean/

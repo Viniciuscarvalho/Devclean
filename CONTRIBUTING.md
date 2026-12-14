@@ -1,0 +1,88 @@
+# Contributing to DevClean
+
+Thanks for helping. DevClean deletes files on people's machines, so the bar for changes is
+"boring and safe" before "clever".
+
+## Layout
+
+| Path | What it is |
+|---|---|
+| `Sources/DevClean/` | The menu bar app (SwiftUI, macOS 13+, SwiftPM, no dependencies) |
+| `scripts/devclean.sh` | The command-line cleaner (dry run by default) |
+| `scripts/devclean-watch.sh` | Finds what is filling the disk and records history |
+| `scripts/devclean-audit.sh` | Read-only audit of space DevClean does not cover yet |
+| `scripts/build-app.sh` | Builds `build/DevClean.app` (ad-hoc signed) |
+| `scripts/update.sh` | Builds and replaces `/Applications/DevClean.app` |
+| `tests/smoke.sh` | Runs the cleaner against a throwaway fake `$HOME` |
+
+## Setup
+
+```bash
+git clone https://github.com/Viniciuscarvalho/devclean.git
+cd devclean
+tests/smoke.sh            # shell tests, safe to run anywhere (uses a temp HOME)
+scripts/build-app.sh      # needs macOS 13+ and Xcode / Swift 5.9+
+```
+
+Linting: `shellcheck -s bash --severity=warning scripts/*.sh tests/*.sh`
+
+## Adding something to clean
+
+A target has to exist in **both** places, so the app and the CLI never disagree:
+
+1. `Sources/DevClean/Targets.swift` — add a `Target` (or a `custom` kind in `CustomItems.swift`
+   when the items are discovered at run time).
+2. `scripts/devclean.sh` — add the matching section.
+3. `tests/smoke.sh` — add a fixture and an assertion for what is removed **and what is kept**.
+4. `CHANGELOG.md`.
+
+Decide the category honestly:
+
+| Category | Rule |
+|---|---|
+| Clean automatically | Recreated on demand, and removing it costs the user nothing but time |
+| Opt-in (unchecked) | Recreatable, but expensive (large downloads, long rebuilds) or hard to judge |
+| Info only | Anything that can hold user data: VMs, emulators, models, archives, backups |
+
+## Safety rules
+
+These are invariants. A change that weakens one will not be merged.
+
+1. **Delete only inside `$HOME`** (or a project root the user chose). Never `$HOME` itself.
+2. **Prove a project before touching its artifacts.** `node_modules`, `Pods`, `build` and similar are
+   removed only next to a marker file (`package.json`, `Podfile`, `settings.gradle`, `Cargo.toml`, ...).
+3. **Respect "in use".** Skip items with recent activity; skip DerivedData while Xcode is open.
+4. **Git worktrees** are removed only if: not locked, no uncommitted or untracked-and-not-ignored
+   files, no commits that exist only locally, and no recent activity. Use `git worktree remove`
+   **without** `--force`. Never touch the main worktree. Branches stay.
+5. **Never delete user data stores** — Docker/Colima volumes, simulators' data (except through
+   `simctl`), AVDs, Ollama models, Time Machine data. Show the size, link the official way to shrink it.
+6. **Dry run first.** The CLI changes nothing without `--apply`; the app asks before deleting.
+7. **No telemetry, no network** except tools the user already has (`git`, `xcrun`, `docker`).
+
+## CI cost
+
+macOS runner minutes cost about 10x those of Linux, so CI is split on purpose:
+
+- `ci.yml` (Linux, ~1 min): syntax check, ShellCheck, `tests/smoke.sh`. Runs on every PR.
+- `macos.yml` (macOS): builds the app. It does **not** run on pull requests. It runs on pushes to `main` that
+  change `Sources/`, `Resources/`, `Package.swift` or the build scripts, or manually (Actions > macOS build >
+  Run workflow). It has a 12-minute timeout and cancels superseded runs. Contributors should run
+  `scripts/build-app.sh` locally before opening a PR.
+- `release.yml`: only on `v*` tags.
+
+The repository uses SHA-256 git objects, which `actions/checkout` does not support yet, so the workflows
+check out with plain `git` commands. Keep that when adding workflows.
+
+## Pull requests
+
+- Keep them small and focused.
+- Say what you tested, on which macOS version.
+- Shell scripts must stay compatible with macOS' bash 3.2 (no `mapfile`, no associative arrays).
+- Swift: no third-party dependencies; keep expressions simple (long chained `map`/`+` expressions can
+  time out the type checker).
+
+## Reporting a bad deletion
+
+If DevClean removed something it should not have, open an issue titled accordingly and include the
+dry-run output. These get priority over everything else.

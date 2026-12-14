@@ -1,0 +1,46 @@
+name: Release
+
+# Publica um release quando você envia uma tag de versão:
+#   git tag v1.4.0 && git push origin v1.4.0
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: macos-latest
+    timeout-minutes: 15
+    steps:
+      # Este repositório usa objetos SHA-256, que o actions/checkout ainda não suporta.
+      - name: Checkout
+        run: |
+          git init -q --object-format=sha256 .
+          git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
+          git fetch -q --depth=1 origin "$GITHUB_SHA"
+          git checkout -q FETCH_HEAD
+
+      - name: Version from the tag
+        run: |
+          echo "VERSION=${GITHUB_REF_NAME#v}" >> "$GITHUB_ENV"
+          echo "BUILD_NUMBER=${GITHUB_RUN_NUMBER}" >> "$GITHUB_ENV"
+
+      - name: Build DevClean.app
+        run: scripts/build-app.sh
+
+      - name: Package
+        run: |
+          ditto -c -k --keepParent build/DevClean.app "DevClean-${VERSION}.zip"
+          shasum -a 256 "DevClean-${VERSION}.zip" > "DevClean-${VERSION}.zip.sha256"
+          cat "DevClean-${VERSION}.zip.sha256"
+
+      - name: Create the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "${GITHUB_REF_NAME}" \
+            "DevClean-${VERSION}.zip" "DevClean-${VERSION}.zip.sha256" \
+            --title "DevClean ${VERSION}" \
+            --generate-notes

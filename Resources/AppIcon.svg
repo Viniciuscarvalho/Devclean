@@ -1,0 +1,37 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0" stop-color="#34DCE8"/>
+      <stop offset="0.50" stop-color="#2B7FE2"/>
+      <stop offset="1" stop-color="#4A33C8"/>
+    </linearGradient>
+    <linearGradient id="gloss" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0" stop-color="#FFFFFF" stop-opacity="0.26"/>
+      <stop offset="0.42" stop-color="#FFFFFF" stop-opacity="0.03"/>
+      <stop offset="1" stop-color="#000000" stop-opacity="0.14"/>
+    </linearGradient>
+    <!-- entalhes que abrem espaco para os brilhos -->
+    <mask id="ringMask">
+      <rect width="1024" height="1024" fill="black"/>
+      <circle cx="512" cy="512" r="304" fill="white"/>
+      <circle cx="706" cy="318" r="162" fill="black"/>
+      <circle cx="292" cy="760" r="104" fill="black"/>
+    </mask>
+  </defs>
+
+  <rect x="62" y="62" width="900" height="900" rx="208" ry="208" fill="url(#bg)"/>
+  <rect x="62" y="62" width="900" height="900" rx="208" ry="208" fill="url(#gloss)"/>
+
+  <!-- anel solido -->
+  <circle cx="512" cy="512" r="248" fill="none" stroke="#FFFFFF" stroke-width="106" mask="url(#ringMask)"/>
+
+  <!-- brilho principal -->
+  <g transform="translate(706 318) scale(1.44)">
+    <path d="M 0 -100 C 9 -41 41 -9 100 0 C 41 9 9 41 0 100 C -9 41 -41 9 -100 0 C -41 -9 -9 -41 0 -100 Z" fill="#FFFFFF"/>
+  </g>
+
+  <!-- brilho menor -->
+  <g transform="translate(292 760) scale(0.62)">
+    <path d="M 0 -100 C 9 -41 41 -9 100 0 C 41 9 9 41 0 100 C -9 41 -41 9 -100 0 C -41 -9 -9 -41 0 -100 Z" fill="#FFFFFF"/>
+  </g>
+</svg>
