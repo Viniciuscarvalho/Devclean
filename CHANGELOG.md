@@ -6,6 +6,15 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.5.0]
+
+### Added
+- **Local branches** cleanup, per project. App: a *Local branches* list under Projects with a checkbox per
+  repository. CLI: `--branches`, `--repo DIR`, `--branch-days N`, `--branch-gone`, `--gc`.
+  Only local branches already merged into the base branch, idle 14+ days, never the current one, ones
+  checked out in a worktree, or protected names. Remote branches are never touched. Optional
+  `--branch-gone` for squash-merged PRs and optional plain `git gc`.
+
 ## [1.4.0] - first public release
 
 ### App (menu bar, SwiftUI)
@@ -35,5 +44,6 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 ### Project
 - MIT license, CI (ShellCheck, smoke tests, macOS build), release workflow on `v*` tags.
 
-[Unreleased]: https://github.com/Viniciuscarvalho/devclean/compare/v1.4.0...HEAD
+[Unreleased]: https://github.com/Viniciuscarvalho/devclean/compare/v1.5.0...HEAD
+[1.5.0]: https://github.com/Viniciuscarvalho/devclean/compare/v1.4.0...v1.5.0
 [1.4.0]: https://github.com/Viniciuscarvalho/devclean/releases/tag/v1.4.0

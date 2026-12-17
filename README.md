@@ -124,6 +124,7 @@ Keep it clean automatically (daily at 10:17, only when free space is below 100 G
 | **Old Claude Code versions** | ✅ | Keeps the 2 newest |
 | **Projects**: `node_modules`, `Pods`, `build`, `target`, `.next`, … | ✅ | Only next to a marker file, only idle projects |
 | **Git worktrees** from agent runs | ✅ | Only clean, fully pushed and idle ([rules](#safety-model)) |
+| **Local git branches** already merged | ✅ | Per project; local only, idle 14+ days, never the current one ([details](#local-branches)) |
 
 **Shown but never deleted:** Xcode Archives, DeviceSupport, simulator data and runtimes, Android SDK and
 AVDs, Colima and Docker Desktop disks, Ollama and Hugging Face models, Maven, nvm, rustup, iOS backups,
@@ -162,6 +163,25 @@ Agent tools often leave a worktree per run. DevClean finds them with `git worktr
 only if **all** of this holds: it is not locked, has no uncommitted or untracked (non-ignored) files, has
 no commits that exist only locally, and nothing in it changed recently. It uses `git worktree remove`
 without `--force`, never touches the main worktree, and your branches stay.
+
+</details>
+
+<details id="local-branches">
+<summary><b>Local branches that are already merged</b></summary>
+
+A branch itself costs a few bytes; the real weight is the objects it keeps alive plus loose objects that
+`git gc` can compact. So this is mostly hygiene, with an optional `--gc` to reclaim space.
+
+Pick a project (app: check it in the *Local branches* list; CLI: `--repo PATH`). A branch is deleted only if
+**all** of this holds: it is not the current branch and not checked out in any worktree, it is not
+protected (`main`, `master`, `develop`, `release/*`, `hotfix/*`, …), its commit is already inside
+`origin/main` (so no commit is lost), and it has not changed in the last 14 days. Remote branches are never
+touched, there is no `fetch` or `push`. Each deletion prints the hash so you can bring it back with
+`git branch <name> <hash>`.
+
+Squash-merged PRs are not "merged" for git. Opt in with `--branch-gone` (app: a checkbox) to also remove
+branches whose remote was deleted; run `git fetch --prune` in the project first so git knows which ones.
+`--gc` runs a plain `git gc` (no `--prune=now`, so recovery keeps working).
 
 </details>
 
@@ -284,6 +304,11 @@ scripts/devclean-audit.sh --big      # also lists files over 1 GB in your home f
 | `--worktree-days N` | Worktrees must be idle for `N` days (default 7) |
 | `--root DIR` | Where to look for git repositories (repeatable; default `~/Developer`) |
 | `--no-worktrees` | Leave worktrees alone |
+| `--branches` | Also clean merged **local** branches (never the remote) |
+| `--repo DIR` | Limit `--branches` to one project (repeatable) |
+| `--branch-days N` | Branches must be idle for `N` days (default 14) |
+| `--branch-gone` | Include branches whose remote was deleted (squash merges) |
+| `--gc` | Run `git gc` in those repositories afterwards |
 | `--force` | Clean caches of apps that are running |
 | `--install-agent` / `--uninstall-agent` | Daily launchd job (10:17) |
 | `--agent-if-low GB` | Threshold used by the daily job (default 100) |

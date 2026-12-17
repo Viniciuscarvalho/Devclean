@@ -55,6 +55,9 @@ These are invariants. A change that weakens one will not be merged.
 4. **Git worktrees** are removed only if: not locked, no uncommitted or untracked-and-not-ignored
    files, no commits that exist only locally, and no recent activity. Use `git worktree remove`
    **without** `--force`. Never touch the main worktree. Branches stay.
+   **Local branches** (opt-in) are deleted only if: not current, not in any worktree, not protected,
+   already inside the base branch (or, opt-in, upstream gone), and idle 14+ days. Local only: no
+   `push --delete`, no `fetch`. `git gc` never uses `--prune=now`.
 5. **Never delete user data stores** — Docker/Colima volumes, simulators' data (except through
    `simctl`), AVDs, Ollama models, Time Machine data. Show the size, link the official way to shrink it.
 6. **Dry run first.** The CLI changes nothing without `--apply`; the app asks before deleting.

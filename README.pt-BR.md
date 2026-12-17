@@ -120,6 +120,7 @@ Para limpar sozinho (todo dia às 10:17, só se houver menos de 100 GB livres):
 | **Versões antigas do Claude Code** | ✅ | Mantém as 2 mais novas |
 | **Projetos**: `node_modules`, `Pods`, `build`, `target`, `.next`, … | ✅ | Só ao lado de um arquivo-marcador e só projetos parados |
 | **Worktrees do git** de execuções de agentes | ✅ | Só limpas, enviadas e paradas ([regras](#modelo-de-segurança)) |
+| **Branches locais** já mescladas | ✅ | Por projeto; só local, paradas há 14+ dias, nunca a atual ([detalhes](#branches-locais)) |
 
 **Só informação, nunca apagado:** Xcode Archives, DeviceSupport, dados e runtimes de simulador, Android
 SDK e AVDs, discos do Colima e do Docker Desktop, modelos do Ollama e do Hugging Face, Maven, nvm, rustup,
@@ -159,6 +160,24 @@ Ferramentas de agentes costumam deixar uma worktree por execução. O DevClean a
 alterados ou novos (fora do .gitignore), não tem commits que existam só localmente e nada nela mudou
 recentemente. Usa `git worktree remove` sem `--force`, nunca toca na worktree principal e seus branches
 continuam.
+
+</details>
+
+<details id="branches-locais">
+<summary><b>Branches locais já mescladas</b></summary>
+
+Uma branch em si pesa poucos bytes; o peso real são os objetos que ela mantém vivos e os objetos soltos que
+o `git gc` compacta. Então isto é mais higiene, com um `--gc` opcional para recuperar espaço.
+
+Escolha um projeto (app: marque na lista *Branches locais*; CLI: `--repo CAMINHO`). Uma branch só é apagada
+se **tudo** isto valer: não é a atual nem está em alguma worktree, não é protegida (`main`, `master`,
+`develop`, `release/*`, `hotfix/*`…), o commit dela já está dentro de `origin/main` (nenhum commit se perde)
+e ela não mudou nos últimos 14 dias. Branches remotas nunca são tocadas, sem `fetch` nem `push`. Cada remoção
+mostra o hash para recuperar com `git branch <nome> <hash>`.
+
+PR com squash não conta como "mesclada" para o git. Ative `--branch-gone` (no app, uma caixa) para remover
+também branches cujo remoto foi apagado; rode `git fetch --prune` no projeto antes. O `--gc` roda um `git gc`
+simples (sem `--prune=now`, então a recuperação continua possível).
 
 </details>
 
@@ -282,6 +301,11 @@ scripts/devclean-audit.sh --big      # lista também arquivos acima de 1 GB na s
 | `--worktree-days N` | Worktrees precisam estar paradas há `N` dias (padrão 7) |
 | `--root PASTA` | Onde procurar repositórios git (repetível; padrão `~/Developer`) |
 | `--no-worktrees` | Não mexe em worktrees |
+| `--branches` | Limpa também branches **locais** já mescladas (nunca o remoto) |
+| `--repo PASTA` | Limita `--branches` a um projeto (repetível) |
+| `--branch-days N` | Branches precisam estar paradas há `N` dias (padrão 14) |
+| `--branch-gone` | Inclui branches cujo remoto foi apagado (squash) |
+| `--gc` | Roda `git gc` nesses repositórios depois |
 | `--force` | Limpa caches de apps que estão abertos |
 | `--install-agent` / `--uninstall-agent` | Tarefa diária do launchd (10:17) |
 | `--agent-if-low GB` | Limite usado pela tarefa diária (padrão 100) |

@@ -16,6 +16,11 @@
 #   devclean.sh --no-worktrees       não mexe em worktrees
 #   devclean.sh --sim-days N         remove simuladores desligados e sem uso há N dias (padrão: desligado)
 #   devclean.sh --keep-versions N    versões do Claude Code que ficam (padrão 2)
+#   devclean.sh --branches           limpa branches LOCAIS já mesclados (nunca mexe no remoto)
+#   devclean.sh --repo PASTA         limita --branches a um projeto (repetível)
+#   devclean.sh --branch-days N      só branches paradas há N dias (padrão 14)
+#   devclean.sh --branch-gone        inclui branches cujo remoto foi apagado (PR com squash)
+#   devclean.sh --gc                 roda git gc nos repositórios depois (com --branches)
 #   devclean.sh --install-agent      agenda execução DIÁRIA via launchd (10:17)
 #   devclean.sh --agent-if-low N     com --install-agent: só limpa se houver menos de N GB livres (padrão 100)
 #   devclean.sh --uninstall-agent    remove o agendamento
@@ -34,6 +39,11 @@ IF_LOW=0          # 0 = sempre roda; N = só roda se houver menos de N GB livres
 SIM_DAYS=0        # 0 = não mexe em simuladores; N = remove os desligados e parados há N dias
 KEEP_VERSIONS=2   # versões do Claude Code que ficam (as mais novas)
 AGENT_IF_LOW=100  # limite de GB livres usado pelo agente diário
+BRANCHES=0        # 1 = limpa branches locais já mesclados (nunca roda sozinho: precisa de --branches)
+BRANCH_DAYS=14    # só branches cuja última atualização tem pelo menos N dias
+BRANCH_GONE=0     # 1 = inclui branches cujo remoto foi apagado (merge com squash)
+GC=0              # 1 = git gc nos repositórios depois de limpar branches
+REPOS=()          # --repo: limita a limpeza de branches a estes projetos
 DOCKER=0
 FORCE=0
 LABEL="dev.vinicius.devclean"
@@ -42,7 +52,7 @@ LOG="$HOME/Library/Logs/devclean.log"
 SELF="$(cd "$(dirname "$0")" && pwd)/$(basename "$0")"
 FREED_KB=0
 
-usage() { sed -n '2,22p' "$0" | sed 's/^# \{0,1\}//'; exit 0; }
+usage() { sed -n '2,27p' "$0" | sed 's/^# \{0,1\}//'; exit 0; }
 
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -57,6 +67,11 @@ while [ $# -gt 0 ]; do
     --agent-if-low) AGENT_IF_LOW="${2:?faltou o número de GB}"; shift ;;
     --worktree-days) WORKTREE_DAYS="${2:?faltou o número de dias}"; shift ;;
     --no-worktrees) WORKTREES=0 ;;
+    --branches) BRANCHES=1 ;;
+    --repo) REPOS+=("${2:?faltou a pasta do projeto}"); BRANCHES=1; shift ;;
+    --branch-days) BRANCH_DAYS="${2:?faltou o número de dias}"; shift ;;
+    --branch-gone) BRANCH_GONE=1 ;;
+    --gc) GC=1 ;;
     --root) ROOTS+=("${2:?faltou a pasta}"); shift ;;
     --force) FORCE=1 ;;
     --install-agent) MODE=install ;;
@@ -449,6 +464,127 @@ if [ "$WORKTREES" -eq 1 ] && command -v git >/dev/null 2>&1; then
   done
   [ "$FOUND" -eq 0 ] && echo "  nenhum repositório encontrado em: ${ROOTS[*]} (use --root PASTA)"
   echo "  Os branches continuam no repositório; só a cópia de trabalho é removida."
+fi
+
+# ---------- Branches locais já mesclados ----------
+# Só roda com --branches (ou --repo). Nunca toca no remoto (sem push, sem fetch).
+# Uma branch só é apagada se TODAS as condições valerem:
+#   1. NÃO é a atual, nem está em nenhuma worktree, nem é protegida (main, master, develop, release/*…);
+#   2. o commit dela já está dentro da branch base (origin/main ou main): nenhum commit se perde;
+#      OU (só com --branch-gone) o remoto dela foi apagado, o que acontece em PRs com squash;
+#   3. ela não foi atualizada nos últimos BRANCH_DAYS dias (uma branch recém-criada fica).
+# Cada remoção mostra o hash para recuperar: git branch <nome> <hash>.
+
+# Ref da branch base: origin/main (o que realmente foi mesclado) ou main local.
+branch_base() { # <repo>
+  local repo="$1" head b
+  head=$(git -C "$repo" symbolic-ref --short -q refs/remotes/origin/HEAD 2>/dev/null)
+  if [ -n "$head" ] && git -C "$repo" rev-parse -q --verify "refs/remotes/$head" >/dev/null 2>&1; then
+    echo "$head"; return 0
+  fi
+  for b in main master; do
+    if git -C "$repo" rev-parse -q --verify "refs/remotes/origin/$b" >/dev/null 2>&1; then echo "origin/$b"; return 0; fi
+    if git -C "$repo" rev-parse -q --verify "refs/heads/$b" >/dev/null 2>&1; then echo "$b"; return 0; fi
+  done
+  return 0
+}
+
+branch_protected() { # <nome>
+  case "$1" in
+    main|master|develop|development|dev|trunk|staging|production|release/*|hotfix/*) return 0 ;;
+  esac
+  return 1
+}
+
+# Parada há pelo menos BRANCH_DAYS dias? Usa o reflog (quando a ref mudou pela última vez),
+# porque uma branch nova criada de um commit antigo teria um commit antigo mesmo sendo nova.
+branch_idle() { # <repo> <nome>
+  local ts now
+  ts=$(git -C "$1" reflog show --date=unix --format=%gd "refs/heads/$2" 2>/dev/null | head -n 1 | sed -n 's/.*@{\([0-9]*\)}.*/\1/p')
+  [ -n "$ts" ] || ts=$(git -C "$1" log -1 --format=%ct "refs/heads/$2" 2>/dev/null)
+  [ -n "$ts" ] || return 1
+  now=$(date +%s)
+  [ $(( (now - ts) / 86400 )) -ge "$BRANCH_DAYS" ]
+}
+
+branches_of_repo() { # <repo>
+  local repo="$1" base basename checked merged line b track kind sha n=0 kept=0
+  case "$repo" in "$HOME"/?*) ;; *) return 0 ;; esac   # nunca fora do HOME
+  base=$(branch_base "$repo")
+  echo "  $repo"
+  if [ -z "$base" ]; then echo "    sem main/master para comparar, pulando"; return 0; fi
+  basename="${base#origin/}"
+  checked=$'\n'"$(git -C "$repo" worktree list --porcelain 2>/dev/null | sed -n 's|^branch refs/heads/||p')"$'\n'
+  merged=$'\n'"$(git -C "$repo" branch --merged "$base" --format='%(refname:short)' 2>/dev/null)"$'\n'
+  while IFS= read -r line; do
+    [ -n "$line" ] || continue
+    b="${line%|*}"; track="${line##*|}"
+    [ "$b" = "$basename" ] && continue
+    branch_protected "$b" && continue
+    case "$checked" in *$'\n'"$b"$'\n'*) continue ;; esac   # atual ou em alguma worktree
+    kind=""
+    case "$merged" in *$'\n'"$b"$'\n'*) kind="mesclada em $base" ;; esac
+    if [ -z "$kind" ] && [ "$BRANCH_GONE" -eq 1 ] && [ "$track" = "[gone]" ]; then kind="remoto apagado"; fi
+    [ -n "$kind" ] || continue
+    if ! branch_idle "$repo" "$b"; then
+      echo "    mantida   $b — atualizada há menos de ${BRANCH_DAYS} dias"
+      kept=$((kept + 1)); continue
+    fi
+    sha=$(git -C "$repo" rev-parse --short "refs/heads/$b" 2>/dev/null)
+    if [ "$APPLY" -eq 1 ]; then
+      if git -C "$repo" branch -D "$b" >/dev/null 2>&1; then
+        echo "    removida  $b ($kind) — recuperar: git branch $b $sha"
+        n=$((n + 1))
+      else
+        echo "    mantida   $b — o git recusou"
+      fi
+    else
+      echo "    removeria $b ($kind) [$sha]"
+      n=$((n + 1))
+    fi
+  done < <(git -C "$repo" for-each-ref --format='%(refname:short)|%(upstream:track)' refs/heads 2>/dev/null)
+  [ "$n" -eq 0 ] && [ "$kept" -eq 0 ] && echo "    nada para limpar"
+  BRANCH_TOTAL=$((BRANCH_TOTAL + n))
+
+  if [ "$GC" -eq 1 ]; then
+    local before after
+    before=$(size_kb "$repo/.git")
+    if [ "$APPLY" -eq 1 ]; then
+      git -C "$repo" worktree prune 2>/dev/null
+      git -C "$repo" gc --quiet 2>/dev/null   # sem --prune=now: mantém a chance de recuperar branches
+      after=$(size_kb "$repo/.git")
+      [ "$before" -gt "$after" ] && FREED_KB=$((FREED_KB + before - after))
+      echo "    git gc: $(human "$before") → $(human "$after")"
+    else
+      echo "    rodaria git gc (.git hoje: $(human "$before"))"
+    fi
+  fi
+  return 0
+}
+
+if [ "$BRANCHES" -eq 1 ] && command -v git >/dev/null 2>&1; then
+  section "Branches locais (mescladas, paradas há ${BRANCH_DAYS}+ dias; o remoto nunca é tocado)"
+  export GIT_OPTIONAL_LOCKS=0
+  BRANCH_TOTAL=0
+  if [ "${#REPOS[@]}" -gt 0 ]; then
+    for repo in "${REPOS[@]}"; do
+      if [ -d "$repo/.git" ]; then branches_of_repo "${repo%/}"; else echo "  $repo — não é um repositório git"; fi
+    done
+  else
+    [ "${#ROOTS[@]}" -eq 0 ] && ROOTS=("$HOME/Developer")
+    FOUND=0
+    for root in "${ROOTS[@]}"; do
+      [ -d "$root" ] || continue
+      while IFS= read -r -d '' gitdir; do
+        FOUND=1
+        branches_of_repo "$(dirname "$gitdir")"
+      done < <(find "$root" -maxdepth 5 \( -name node_modules -o -name Pods -o -name .build \) -prune -o \
+                    -type d -name .git -print0 -prune 2>/dev/null)
+    done
+    [ "$FOUND" -eq 0 ] && echo "  nenhum repositório encontrado em: ${ROOTS[*]} (use --root PASTA ou --repo PASTA)"
+  fi
+  echo "  Total de branches: ${BRANCH_TOTAL}. Branches só locais e não mescladas nunca são tocadas."
+  [ "$BRANCH_GONE" -eq 1 ] && echo "  Dica: rode 'git fetch --prune' no projeto antes, para o git saber quais remotos foram apagados."
 fi
 
 # ---------- Docker / Colima (opt-in) ----------

@@ -14,6 +14,7 @@ private struct ContentHeightKey: PreferenceKey {
 struct ContentView: View {
     @EnvironmentObject var model: CleanerModel
     @State private var confirming = false
+    @State private var confirmingBranches = false
     @State private var contentHeight: CGFloat = 260
 
     private let maxScrollHeight: CGFloat = 380
@@ -200,10 +201,86 @@ struct ContentView: View {
                 if !model.worktrees.isEmpty {
                     worktreeRow
                 }
+
+                if !model.branchRows.isEmpty {
+                    branchesBlock
+                }
             }
             .padding(.top, 6)
         }
         .font(.caption)
+    }
+
+    private var branchesBlock: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Divider()
+            HStack(spacing: 6) {
+                Image(systemName: "point.topleft.down.curvedto.point.bottomright.up")
+                    .frame(width: 16).foregroundStyle(.secondary)
+                Text("Branches locais já mescladas").font(.caption)
+                Spacer()
+            }
+            Text("Escolha os projetos. Só apaga branches locais (o remoto nunca é tocado), paradas há \(BranchScanner.minAgeDays)+ dias, já dentro da main. A atual, as de worktrees e as protegidas ficam.")
+                .font(.caption2).foregroundStyle(.secondary)
+
+            ForEach(model.branchRows) { entry in
+                branchRow(entry)
+            }
+
+            Toggle("Incluir branches cujo remoto foi apagado (PR com squash)", isOn: $model.branchIncludeGone)
+                .toggleStyle(.checkbox).font(.caption2)
+            Toggle("Rodar git gc depois (compacta o .git)", isOn: $model.branchRunGC)
+                .toggleStyle(.checkbox).font(.caption2)
+
+            if confirmingBranches {
+                HStack {
+                    Text("Apagar \(model.selectedBranchCount) branch(es)? Dá para recuperar pelo hash.")
+                        .font(.caption2)
+                    Spacer()
+                    Button("Cancelar") { confirmingBranches = false }
+                    Button("Apagar") {
+                        confirmingBranches = false
+                        Task { await model.cleanBranches() }
+                    }
+                    .buttonStyle(.borderedProminent).tint(.red)
+                }
+                .controlSize(.small)
+            } else {
+                HStack {
+                    if model.cleaningBranches {
+                        ProgressView().controlSize(.small)
+                        Text("Limpando branches…").font(.caption2).foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Button("Remover \(model.selectedBranchCount) branch(es)") { confirmingBranches = true }
+                        .controlSize(.small)
+                        .disabled(!model.canCleanBranches)
+                }
+            }
+        }
+    }
+
+    private func branchRow(_ entry: RepoBranches) -> some View {
+        let count = model.branchCount(entry)
+        var shown: [BranchCandidate] = entry.merged
+        if model.branchIncludeGone { shown += entry.gone }
+        let names: [String] = shown.map { $0.name }
+        return HStack(alignment: .top, spacing: 8) {
+            Toggle("", isOn: Binding(
+                get: { model.branchSelected.contains(entry.repo) },
+                set: { model.toggleBranchRepo(entry, on: $0) }))
+                .toggleStyle(.checkbox).labelsHidden()
+            VStack(alignment: .leading, spacing: 1) {
+                Text(entry.name).font(.caption)
+                Text("\(count) para remover · base \(entry.base) · .git \(CleanerModel.format(entry.gitSize))")
+                    .font(.caption2).foregroundStyle(.secondary).lineLimit(1)
+                if !names.isEmpty {
+                    Text(names.prefix(6).joined(separator: ", ") + (names.count > 6 ? "…" : ""))
+                        .font(.caption2).foregroundStyle(.tertiary).lineLimit(2)
+                }
+            }
+            Spacer()
+        }
     }
 
     private var worktreeRow: some View {
