@@ -42,6 +42,11 @@ final class CleanerModel: ObservableObject {
     @Published var scannedOnce = false
     @Published var worktrees: [WorktreeInfo] = []
     @Published var worktreesSelected = true
+    @Published var branchRepos: [RepoBranches] = []
+    @Published var branchSelected: Set<URL> = []
+    @Published var branchIncludeGone = false
+    @Published var branchRunGC = false
+    @Published var cleaningBranches = false
 
     // --- crescimento do disco e memória ---
     @Published var growth: [HistorySample] = []
@@ -278,11 +283,64 @@ final class CleanerModel: ObservableObject {
         worktrees.removeAll { $0.repo == url || $0.repo.path.hasPrefix(url.path + "/") }
     }
 
+    // MARK: - Branches locais
+
+    func branchCount(_ entry: RepoBranches) -> Int {
+        entry.merged.count + (branchIncludeGone ? entry.gone.count : 0)
+    }
+
+    var branchRows: [RepoBranches] {
+        branchRepos.filter { $0.merged.count + $0.gone.count > 0 }
+    }
+
+    var canCleanBranches: Bool {
+        if selectedBranchRepos.isEmpty || cleaningBranches || cleaning { return false }
+        return selectedBranchCount > 0 || branchRunGC
+    }
+
+    var selectedBranchRepos: [RepoBranches] {
+        branchRepos.filter { branchSelected.contains($0.repo) }
+    }
+
+    var selectedBranchCount: Int {
+        selectedBranchRepos.reduce(0) { $0 + branchCount($1) }
+    }
+
+    func toggleBranchRepo(_ entry: RepoBranches, on: Bool) {
+        if on { branchSelected.insert(entry.repo) } else { branchSelected.remove(entry.repo) }
+    }
+
+    func cleanBranches() async {
+        guard !cleaningBranches, !cleaning else { return }
+        let chosen = selectedBranchRepos
+        guard !chosen.isEmpty else { return }
+        cleaningBranches = true
+        message = nil
+        let includeGone = branchIncludeGone
+        let runGC = branchRunGC
+        let allowed = [FileManager.default.homeDirectoryForCurrentUser.path]
+            + projectRoots.map { $0.path }
+        let outcome = await Task.detached(priority: .userInitiated) {
+            BranchScanner.remove(chosen, includeGone: includeGone, runGC: runGC, allowedPrefixes: allowed)
+        }.value
+        cleaningBranches = false
+        var text = "\(outcome.removed) branch(es) locais removidas"
+        if outcome.freed > 0 { text += " · liberado \(Self.format(outcome.freed)) no .git" }
+        if outcome.failed > 0 { text += " · \(outcome.failed) mantida(s) por segurança" }
+        message = text
+        branchSelected = []
+        branchRepos = await BranchScanner.scan(roots: projectRoots)
+        await scan()
+    }
+
     func scanProjects() async {
         guard !projectRoots.isEmpty, !scanningProjects else { return }
         scanningProjects = true
         artifacts = await ProjectScanner.scan(roots: projectRoots)
         worktrees = await WorktreeScanner.scan(roots: projectRoots)
+        branchRepos = await BranchScanner.scan(roots: projectRoots)
+        let known = Set(branchRepos.map { $0.repo })
+        branchSelected = branchSelected.intersection(known)
         scannedOnce = true
         scanningProjects = false
     }

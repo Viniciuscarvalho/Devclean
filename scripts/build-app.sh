@@ -1,7 +1,7 @@
 #!/bin/bash
 # Compila o DevClean e monta o DevClean.app (assinatura ad-hoc, uso local).
 set -euo pipefail
-VERSION="${VERSION:-1.4.0}"
+VERSION="${VERSION:-1.5.0}"
 BUILD_NUMBER="${BUILD_NUMBER:-1}"
 cd "$(dirname "$0")/.."
 
