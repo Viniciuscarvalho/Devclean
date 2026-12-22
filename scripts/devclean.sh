@@ -16,8 +16,8 @@
 #   devclean.sh --no-worktrees       não mexe em worktrees
 #   devclean.sh --sim-days N         remove simuladores desligados e sem uso há N dias (padrão: desligado)
 #   devclean.sh --keep-versions N    versões do Claude Code que ficam (padrão 2)
-#   devclean.sh --branches           limpa branches LOCAIS já mesclados (nunca mexe no remoto)
-#   devclean.sh --repo PASTA         limita --branches a um projeto (repetível)
+#   devclean.sh --branches           limpeza normal + branches LOCAIS já mesclados (nunca mexe no remoto)
+#   devclean.sh --repo PASTA         SÓ as branches deste projeto; não toca em mais nada (repetível)
 #   devclean.sh --branch-days N      só branches paradas há N dias (padrão 14)
 #   devclean.sh --branch-gone        inclui branches cujo remoto foi apagado (PR com squash)
 #   devclean.sh --gc                 roda git gc nos repositórios depois (com --branches)
@@ -43,7 +43,8 @@ BRANCHES=0        # 1 = limpa branches locais já mesclados (nunca roda sozinho:
 BRANCH_DAYS=14    # só branches cuja última atualização tem pelo menos N dias
 BRANCH_GONE=0     # 1 = inclui branches cujo remoto foi apagado (merge com squash)
 GC=0              # 1 = git gc nos repositórios depois de limpar branches
-REPOS=()          # --repo: limita a limpeza de branches a estes projetos
+REPOS=()          # --repo: age SÓ nas branches destes projetos (nenhum cache é tocado)
+BACKUP_DAYS=30    # por quantos dias o backup de uma branch removida fica em refs/devclean/backup
 DOCKER=0
 FORCE=0
 LABEL="dev.vinicius.devclean"
@@ -265,6 +266,160 @@ report() { # report <rótulo> <caminho>: só informa o tamanho, nunca apaga
 
 section() { printf '\n== %s ==\n' "$1"; }
 
+# ---------- Branches locais já mesclados ----------
+# Só roda com --branches (ou --repo). Nunca toca no remoto (sem push, sem fetch).
+# Uma branch só é apagada se TODAS as condições valerem:
+#   1. NÃO é a atual, nem está em nenhuma worktree, nem é protegida (main, master, develop, release/*…);
+#   2. o commit dela já está dentro da branch base (origin/main ou main): nenhum commit se perde;
+#      OU (só com --branch-gone) o remoto dela foi apagado, o que acontece em PRs com squash;
+#   3. ela não foi atualizada nos últimos BRANCH_DAYS dias (uma branch recém-criada fica).
+# Antes de apagar, o commit é guardado em refs/devclean/backup por BACKUP_DAYS dias, para o
+# "git gc" não levá-lo embora. Cada remoção mostra o hash: git branch <nome> <hash>.
+
+# Ref da branch base: origin/main (o que realmente foi mesclado) ou main local.
+branch_base() { # <repo>
+  local repo="$1" head b
+  head=$(git -C "$repo" symbolic-ref --short -q refs/remotes/origin/HEAD 2>/dev/null)
+  if [ -n "$head" ] && git -C "$repo" rev-parse -q --verify "refs/remotes/$head" >/dev/null 2>&1; then
+    echo "$head"; return 0
+  fi
+  for b in main master; do
+    if git -C "$repo" rev-parse -q --verify "refs/remotes/origin/$b" >/dev/null 2>&1; then echo "origin/$b"; return 0; fi
+    if git -C "$repo" rev-parse -q --verify "refs/heads/$b" >/dev/null 2>&1; then echo "$b"; return 0; fi
+  done
+  return 0
+}
+
+branch_protected() { # <nome>
+  case "$1" in
+    main|master|develop|development|dev|trunk|staging|production|release/*|hotfix/*) return 0 ;;
+  esac
+  return 1
+}
+
+# Parada há pelo menos BRANCH_DAYS dias? Usa o reflog (quando a ref mudou pela última vez),
+# porque uma branch nova criada de um commit antigo teria um commit antigo mesmo sendo nova.
+branch_idle() { # <repo> <nome>
+  local ts now
+  ts=$(git -C "$1" reflog show --date=unix --format=%gd "refs/heads/$2" 2>/dev/null | head -n 1 | sed -n 's/.*@{\([0-9]*\)}.*/\1/p')
+  [ -n "$ts" ] || ts=$(git -C "$1" log -1 --format=%ct "refs/heads/$2" 2>/dev/null)
+  [ -n "$ts" ] || return 1
+  now=$(date +%s)
+  [ $(( (now - ts) / 86400 )) -ge "$BRANCH_DAYS" ]
+}
+
+# Backups: refs/devclean/backup/<epoch>-<hash>/<nome da branch>
+expire_backups() { # <repo>
+  local ref ts limit
+  limit=$(( $(date +%s) - BACKUP_DAYS * 86400 ))
+  while IFS= read -r ref; do
+    ts="${ref#refs/devclean/backup/}"; ts="${ts%%-*}"
+    case "$ts" in ''|*[!0-9]*) continue ;; esac
+    [ "$ts" -lt "$limit" ] && git -C "$1" update-ref -d "$ref" 2>/dev/null
+  done < <(git -C "$1" for-each-ref --format='%(refname)' refs/devclean/backup 2>/dev/null)
+  return 0
+}
+
+branches_of_repo() { # <repo>
+  local repo="$1" base basename checked merged line b track kind sha n=0 kept=0
+  case "$repo" in "$HOME"/?*) ;; *) return 0 ;; esac   # nunca fora do HOME
+  base=$(branch_base "$repo")
+  echo "  $repo"
+  if [ -z "$base" ]; then echo "    sem main/master para comparar, pulando"; return 0; fi
+  basename="${base#origin/}"
+  [ "$APPLY" -eq 1 ] && expire_backups "$repo"
+  checked=$'\n'"$(git -C "$repo" worktree list --porcelain 2>/dev/null | sed -n 's|^branch refs/heads/||p')"$'\n'
+  merged=$'\n'"$(git -C "$repo" branch --merged "$base" --format='%(refname:short)' 2>/dev/null)"$'\n'
+  while IFS= read -r line; do
+    [ -n "$line" ] || continue
+    b="${line%|*}"; track="${line##*|}"
+    [ "$b" = "$basename" ] && continue
+    branch_protected "$b" && continue
+    case "$checked" in *$'\n'"$b"$'\n'*) continue ;; esac   # atual ou em alguma worktree
+    kind=""
+    case "$merged" in *$'\n'"$b"$'\n'*) kind="mesclada em $base" ;; esac
+    if [ -z "$kind" ] && [ "$BRANCH_GONE" -eq 1 ] && [ "$track" = "[gone]" ]; then kind="remoto apagado"; fi
+    [ -n "$kind" ] || continue
+    if ! branch_idle "$repo" "$b"; then
+      echo "    mantida   $b — atualizada há menos de ${BRANCH_DAYS} dias"
+      kept=$((kept + 1)); continue
+    fi
+    sha=$(git -C "$repo" rev-parse --short "refs/heads/$b" 2>/dev/null)
+    if [ "$APPLY" -eq 1 ]; then
+      if ! git -C "$repo" update-ref "refs/devclean/backup/$(date +%s)-$sha/$b" "refs/heads/$b" 2>/dev/null; then
+        echo "    mantida   $b — não consegui guardar o backup"
+      elif git -C "$repo" branch -D "$b" >/dev/null 2>&1; then
+        echo "    removida  $b ($kind) — recuperar: git branch $b $sha"
+        n=$((n + 1))
+      else
+        echo "    mantida   $b — o git recusou"
+      fi
+    else
+      echo "    removeria $b ($kind) [$sha]"
+      n=$((n + 1))
+    fi
+  done < <(git -C "$repo" for-each-ref --format='%(refname:short)|%(upstream:track)' refs/heads 2>/dev/null)
+  [ "$n" -eq 0 ] && [ "$kept" -eq 0 ] && echo "    nada para limpar"
+  BRANCH_TOTAL=$((BRANCH_TOTAL + n))
+
+  if [ "$GC" -eq 1 ]; then
+    local before after
+    before=$(size_kb "$repo/.git")
+    if [ "$APPLY" -eq 1 ]; then
+      git -C "$repo" worktree prune 2>/dev/null
+      git -C "$repo" gc --quiet 2>/dev/null   # o backup em refs/devclean protege as branches removidas
+      after=$(size_kb "$repo/.git")
+      [ "$before" -gt "$after" ] && FREED_KB=$((FREED_KB + before - after))
+      echo "    git gc: $(human "$before") → $(human "$after")"
+    else
+      echo "    rodaria git gc (.git hoje: $(human "$before"))"
+    fi
+  fi
+  return 0
+}
+
+run_branches() {
+  local repo root gitdir full
+  section "Branches locais (mescladas, paradas há ${BRANCH_DAYS}+ dias; o remoto nunca é tocado)"
+  export GIT_OPTIONAL_LOCKS=0
+  BRANCH_TOTAL=0
+  if [ "${#REPOS[@]}" -gt 0 ]; then
+    for repo in "${REPOS[@]}"; do
+      # caminho absoluto: "--repo ." precisa casar com a trava do HOME
+      full=$(cd "$repo" 2>/dev/null && pwd) || full=""
+      if [ -z "$full" ] || [ ! -d "$full/.git" ]; then
+        echo "  $repo — não é a pasta principal de um repositório git" >&2; BAD_REPO=1; continue
+      fi
+      case "$full" in "$HOME"/?*) ;; *) echo "  $full — fora do HOME, recusado" >&2; BAD_REPO=1; continue ;; esac
+      branches_of_repo "$full"
+    done
+  else
+    [ "${#ROOTS[@]}" -eq 0 ] && ROOTS=("$HOME/Developer")
+    FOUND=0
+    for root in "${ROOTS[@]}"; do
+      [ -d "$root" ] || continue
+      while IFS= read -r -d '' gitdir; do
+        FOUND=1
+        branches_of_repo "$(dirname "$gitdir")"
+      done < <(find "$root" -maxdepth 5 \( -name node_modules -o -name Pods -o -name .build \) -prune -o \
+                    -type d -name .git -print0 -prune 2>/dev/null)
+    done
+    [ "$FOUND" -eq 0 ] && echo "  nenhum repositório encontrado em: ${ROOTS[*]} (use --root PASTA ou --repo PASTA)"
+  fi
+  echo "  Total de branches: ${BRANCH_TOTAL}. Branches só locais e não mescladas nunca são tocadas."
+  [ "$BRANCH_GONE" -eq 1 ] && echo "  Dica: rode 'git fetch --prune' no projeto antes, para o git saber quais remotos foram apagados."
+  return 0
+}
+
+summary() {
+  section "Resumo"
+  if [ "$APPLY" -eq 1 ]; then
+    echo "  Liberado: ~$(human "$FREED_KB") — livre agora: $(free_gb) GB"
+  else
+    echo "  Seria liberado: ~$(human "$FREED_KB") — rode com --apply para executar."
+  fi
+}
+
 # ---------- gatilho por espaço livre ----------
 if [ "$IF_LOW" -gt 0 ]; then
   FREE=$(free_gb)
@@ -275,6 +430,15 @@ if [ "$IF_LOW" -gt 0 ]; then
 fi
 
 echo "devclean — $(date '+%F %T') — modo: $([ "$APPLY" -eq 1 ] && echo APPLY || echo DRY-RUN) — livre: $(free_gb) GB"
+
+# --repo: só as branches dos projetos pedidos. Nenhuma outra limpeza roda.
+if [ "${#REPOS[@]}" -gt 0 ]; then
+  command -v git >/dev/null 2>&1 || { echo "git não encontrado." >&2; exit 1; }
+  BAD_REPO=0
+  run_branches
+  summary
+  exit "$BAD_REPO"
+fi
 
 # ---------- Xcode ----------
 section "Xcode: DerivedData (sem uso há ${DAYS} dias)"
@@ -391,21 +555,51 @@ fi
 #   1. não está bloqueada (git worktree lock);
 #   2. não tem alterações nem arquivos novos fora do .gitignore;
 #   3. não tem commits que existam só nela (tudo já está em algum remoto);
-#   4. nada foi modificado nela nos últimos WORKTREE_DAYS dias.
+#   4. não tem arquivo ignorado que só exista nela (.env, chaves…), fora o que é recriável;
+#   5. nada foi modificado nela nos últimos WORKTREE_DAYS dias.
 # A remoção usa "git worktree remove" SEM --force, que recusa por conta própria
 # se achar algo que valha guardar. Os branches continuam no repositório.
 
+# Arquivos ignorados pelo git (.env, chaves, notas) não aparecem no "git status" e somem junto com
+# a worktree. Esta lista diz o que é recriável; qualquer outra coisa ignorada segura a worktree.
+regenerable() { # <caminho relativo>
+  local name="${1%/}"; name="${name##*/}"
+  case "$name" in
+    node_modules|Pods|.build|build|dist|out|target|DerivedData|.gradle|.kotlin|.next|.nuxt|.svelte-kit|.turbo|.vite|.parcel-cache|.expo|.dart_tool|.swiftpm|xcuserdata|.venv|venv|__pycache__|.pytest_cache|.mypy_cache|.ruff_cache|.cache|coverage) return 0 ;;
+    .DS_Store|.eslintcache|next-env.d.ts|*.tsbuildinfo|*.pyc|*.log) return 0 ;;
+  esac
+  return 1
+}
+
+# Primeiro arquivo ignorado que só existe nesta worktree (vazio = nenhum).
+# Uma cópia idêntica à do projeto principal não conta: nada se perde.
+precious_ignored() { # <repo> <worktree>
+  local entry rel
+  while IFS= read -r -d '' entry; do
+    case "$entry" in '!! '*) rel="${entry:3}" ;; *) continue ;; esac
+    regenerable "$rel" && continue
+    [ -f "$2/$rel" ] && [ ! -L "$2/$rel" ] && cmp -s "$2/$rel" "$1/$rel" && continue
+    echo "$rel"; return 0
+  done < <(git -C "$2" status --porcelain -z --ignored --untracked-files=normal 2>/dev/null)
+}
+
 # Avalia uma worktree e remove (ou só lista) se passar nas checagens.
 evaluate_worktree() { # <repo> <worktree> <branch> <locked>
-  local repo="$1" wt="$2" branch="$3" locked="$4" kb why=""
+  local repo="$1" wt="$2" branch="$3" locked="$4" kb why="" state ahead ignored
   case "$wt" in "$HOME"/?*) ;; *) return 0 ;; esac   # nunca fora do HOME
   [ -d "$wt" ] || return 0
   if [ "$locked" -eq 1 ]; then
     why="bloqueada (git worktree lock)"
-  elif [ -n "$(git -C "$wt" status --porcelain 2>/dev/null)" ]; then
+  elif ! state=$(git -C "$wt" status --porcelain --untracked-files=normal 2>/dev/null); then
+    why="o git não conseguiu ler o estado"
+  elif [ -n "$state" ]; then
     why="alterações não commitadas"
-  elif [ -n "$(git -C "$wt" log --oneline -n 1 HEAD --not --remotes 2>/dev/null)" ]; then
+  elif ! ahead=$(git -C "$wt" log --oneline -n 1 HEAD --not --remotes 2>/dev/null); then
+    why="o git não conseguiu ler os commits"
+  elif [ -n "$ahead" ]; then
     why="commits que não estão em nenhum remoto"
+  elif ignored=$(precious_ignored "$repo" "$wt") && [ -n "$ignored" ]; then
+    why="arquivo ignorado pelo git que só existe aqui: $ignored"
   elif [ -n "$(find "$wt" -maxdepth 2 -mtime -"$WORKTREE_DAYS" -print 2>/dev/null | head -n 1)" ]; then
     why="atividade nos últimos ${WORKTREE_DAYS} dias"
   fi
@@ -466,126 +660,7 @@ if [ "$WORKTREES" -eq 1 ] && command -v git >/dev/null 2>&1; then
   echo "  Os branches continuam no repositório; só a cópia de trabalho é removida."
 fi
 
-# ---------- Branches locais já mesclados ----------
-# Só roda com --branches (ou --repo). Nunca toca no remoto (sem push, sem fetch).
-# Uma branch só é apagada se TODAS as condições valerem:
-#   1. NÃO é a atual, nem está em nenhuma worktree, nem é protegida (main, master, develop, release/*…);
-#   2. o commit dela já está dentro da branch base (origin/main ou main): nenhum commit se perde;
-#      OU (só com --branch-gone) o remoto dela foi apagado, o que acontece em PRs com squash;
-#   3. ela não foi atualizada nos últimos BRANCH_DAYS dias (uma branch recém-criada fica).
-# Cada remoção mostra o hash para recuperar: git branch <nome> <hash>.
-
-# Ref da branch base: origin/main (o que realmente foi mesclado) ou main local.
-branch_base() { # <repo>
-  local repo="$1" head b
-  head=$(git -C "$repo" symbolic-ref --short -q refs/remotes/origin/HEAD 2>/dev/null)
-  if [ -n "$head" ] && git -C "$repo" rev-parse -q --verify "refs/remotes/$head" >/dev/null 2>&1; then
-    echo "$head"; return 0
-  fi
-  for b in main master; do
-    if git -C "$repo" rev-parse -q --verify "refs/remotes/origin/$b" >/dev/null 2>&1; then echo "origin/$b"; return 0; fi
-    if git -C "$repo" rev-parse -q --verify "refs/heads/$b" >/dev/null 2>&1; then echo "$b"; return 0; fi
-  done
-  return 0
-}
-
-branch_protected() { # <nome>
-  case "$1" in
-    main|master|develop|development|dev|trunk|staging|production|release/*|hotfix/*) return 0 ;;
-  esac
-  return 1
-}
-
-# Parada há pelo menos BRANCH_DAYS dias? Usa o reflog (quando a ref mudou pela última vez),
-# porque uma branch nova criada de um commit antigo teria um commit antigo mesmo sendo nova.
-branch_idle() { # <repo> <nome>
-  local ts now
-  ts=$(git -C "$1" reflog show --date=unix --format=%gd "refs/heads/$2" 2>/dev/null | head -n 1 | sed -n 's/.*@{\([0-9]*\)}.*/\1/p')
-  [ -n "$ts" ] || ts=$(git -C "$1" log -1 --format=%ct "refs/heads/$2" 2>/dev/null)
-  [ -n "$ts" ] || return 1
-  now=$(date +%s)
-  [ $(( (now - ts) / 86400 )) -ge "$BRANCH_DAYS" ]
-}
-
-branches_of_repo() { # <repo>
-  local repo="$1" base basename checked merged line b track kind sha n=0 kept=0
-  case "$repo" in "$HOME"/?*) ;; *) return 0 ;; esac   # nunca fora do HOME
-  base=$(branch_base "$repo")
-  echo "  $repo"
-  if [ -z "$base" ]; then echo "    sem main/master para comparar, pulando"; return 0; fi
-  basename="${base#origin/}"
-  checked=$'\n'"$(git -C "$repo" worktree list --porcelain 2>/dev/null | sed -n 's|^branch refs/heads/||p')"$'\n'
-  merged=$'\n'"$(git -C "$repo" branch --merged "$base" --format='%(refname:short)' 2>/dev/null)"$'\n'
-  while IFS= read -r line; do
-    [ -n "$line" ] || continue
-    b="${line%|*}"; track="${line##*|}"
-    [ "$b" = "$basename" ] && continue
-    branch_protected "$b" && continue
-    case "$checked" in *$'\n'"$b"$'\n'*) continue ;; esac   # atual ou em alguma worktree
-    kind=""
-    case "$merged" in *$'\n'"$b"$'\n'*) kind="mesclada em $base" ;; esac
-    if [ -z "$kind" ] && [ "$BRANCH_GONE" -eq 1 ] && [ "$track" = "[gone]" ]; then kind="remoto apagado"; fi
-    [ -n "$kind" ] || continue
-    if ! branch_idle "$repo" "$b"; then
-      echo "    mantida   $b — atualizada há menos de ${BRANCH_DAYS} dias"
-      kept=$((kept + 1)); continue
-    fi
-    sha=$(git -C "$repo" rev-parse --short "refs/heads/$b" 2>/dev/null)
-    if [ "$APPLY" -eq 1 ]; then
-      if git -C "$repo" branch -D "$b" >/dev/null 2>&1; then
-        echo "    removida  $b ($kind) — recuperar: git branch $b $sha"
-        n=$((n + 1))
-      else
-        echo "    mantida   $b — o git recusou"
-      fi
-    else
-      echo "    removeria $b ($kind) [$sha]"
-      n=$((n + 1))
-    fi
-  done < <(git -C "$repo" for-each-ref --format='%(refname:short)|%(upstream:track)' refs/heads 2>/dev/null)
-  [ "$n" -eq 0 ] && [ "$kept" -eq 0 ] && echo "    nada para limpar"
-  BRANCH_TOTAL=$((BRANCH_TOTAL + n))
-
-  if [ "$GC" -eq 1 ]; then
-    local before after
-    before=$(size_kb "$repo/.git")
-    if [ "$APPLY" -eq 1 ]; then
-      git -C "$repo" worktree prune 2>/dev/null
-      git -C "$repo" gc --quiet 2>/dev/null   # sem --prune=now: mantém a chance de recuperar branches
-      after=$(size_kb "$repo/.git")
-      [ "$before" -gt "$after" ] && FREED_KB=$((FREED_KB + before - after))
-      echo "    git gc: $(human "$before") → $(human "$after")"
-    else
-      echo "    rodaria git gc (.git hoje: $(human "$before"))"
-    fi
-  fi
-  return 0
-}
-
-if [ "$BRANCHES" -eq 1 ] && command -v git >/dev/null 2>&1; then
-  section "Branches locais (mescladas, paradas há ${BRANCH_DAYS}+ dias; o remoto nunca é tocado)"
-  export GIT_OPTIONAL_LOCKS=0
-  BRANCH_TOTAL=0
-  if [ "${#REPOS[@]}" -gt 0 ]; then
-    for repo in "${REPOS[@]}"; do
-      if [ -d "$repo/.git" ]; then branches_of_repo "${repo%/}"; else echo "  $repo — não é um repositório git"; fi
-    done
-  else
-    [ "${#ROOTS[@]}" -eq 0 ] && ROOTS=("$HOME/Developer")
-    FOUND=0
-    for root in "${ROOTS[@]}"; do
-      [ -d "$root" ] || continue
-      while IFS= read -r -d '' gitdir; do
-        FOUND=1
-        branches_of_repo "$(dirname "$gitdir")"
-      done < <(find "$root" -maxdepth 5 \( -name node_modules -o -name Pods -o -name .build \) -prune -o \
-                    -type d -name .git -print0 -prune 2>/dev/null)
-    done
-    [ "$FOUND" -eq 0 ] && echo "  nenhum repositório encontrado em: ${ROOTS[*]} (use --root PASTA ou --repo PASTA)"
-  fi
-  echo "  Total de branches: ${BRANCH_TOTAL}. Branches só locais e não mescladas nunca são tocadas."
-  [ "$BRANCH_GONE" -eq 1 ] && echo "  Dica: rode 'git fetch --prune' no projeto antes, para o git saber quais remotos foram apagados."
-fi
+if [ "$BRANCHES" -eq 1 ] && command -v git >/dev/null 2>&1; then run_branches; fi
 
 # ---------- Docker / Colima (opt-in) ----------
 if [ "$DOCKER" -eq 1 ]; then
@@ -630,9 +705,4 @@ report "~/.cache" "$HOME/.cache"
 
 echo "  Para a lista completa do que ainda não é coberto: devclean-audit.sh"
 
-section "Resumo"
-if [ "$APPLY" -eq 1 ]; then
-  echo "  Liberado: ~$(human "$FREED_KB") — livre agora: $(free_gb) GB"
-else
-  echo "  Seria liberado: ~$(human "$FREED_KB") — rode com --apply para executar."
-fi
+summary

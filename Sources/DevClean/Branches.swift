@@ -12,6 +12,21 @@ struct BranchCandidate: Identifiable, Hashable, Sendable {
     var id: String { name }
 }
 
+/// Uma branch que acabou de ser apagada, com o necessário para trazê-la de volta.
+struct RemovedBranch: Identifiable, Hashable, Sendable {
+    let repo: URL
+    let name: String
+    let sha: String
+    var id: String { repo.path + "#" + name }
+    /// Comando pronto para o terminal, com aspas seguras.
+    var restoreCommand: String {
+        "git -C \(Self.quoted(repo.path)) branch \(Self.quoted(name)) \(sha)"
+    }
+    private static func quoted(_ text: String) -> String {
+        "'" + text.replacingOccurrences(of: "'", with: "'\\''") + "'"
+    }
+}
+
 /// Branches locais removíveis de um projeto.
 struct RepoBranches: Identifiable, Hashable, Sendable {
     let repo: URL
@@ -33,6 +48,9 @@ struct RepoBranches: Identifiable, Hashable, Sendable {
 enum BranchScanner {
     /// Idade mínima da última atualização da branch.
     static let minAgeDays = 14
+
+    /// Por quantos dias o backup de uma branch removida fica em refs/devclean/backup.
+    static let backupDays = 30
 
     private static let protectedNames: Set<String> = [
         "main", "master", "develop", "development", "dev", "trunk", "staging", "production",
@@ -155,13 +173,26 @@ enum BranchScanner {
 
     // MARK: - remoção
 
+    /// Backups: refs/devclean/backup/<epoch>-<hash>/<nome da branch>
+    private static func expireBackups(in repo: URL) {
+        let prefix = "refs/devclean/backup/"
+        let limit = Int(Date().timeIntervalSince1970) - backupDays * 86_400
+        let refs = WorktreeScanner.git(["for-each-ref", "--format=%(refname)", prefix], in: repo)
+        for line in refs.out.split(separator: "\n") {
+            let stamp = line.dropFirst(prefix.count).prefix { $0 != "-" }
+            guard let seconds = Int(stamp), seconds < limit else { continue }
+            WorktreeScanner.git(["update-ref", "-d", String(line)], in: repo)
+        }
+    }
+
     /// Remove as branches dos projetos escolhidos. Cada branch é reverificada na hora de apagar,
-    /// porque o estado pode ter mudado desde a varredura. `git gc` é opcional e sem --prune=now,
-    /// para manter o reflog e a chance de recuperar uma branch.
+    /// porque o estado pode ter mudado desde a varredura. `git gc` é opcional.
+    /// Antes de apagar, o commit é guardado em refs/devclean/backup: sem isso, o gc poderia
+    /// levá-lo embora e o hash mostrado não serviria para nada.
     static func remove(_ repos: [RepoBranches], includeGone: Bool, runGC: Bool,
-                       allowedPrefixes: [String]) -> (removed: Int, failed: Int, freed: Int64) {
+                       allowedPrefixes: [String]) -> (removed: [RemovedBranch], failed: Int, freed: Int64) {
         let prefixes = allowedPrefixes.map { $0.hasSuffix("/") ? $0 : $0 + "/" }
-        var removed = 0
+        var removed: [RemovedBranch] = []
         var failed = 0
         var freed: Int64 = 0
 
@@ -172,6 +203,7 @@ enum BranchScanner {
             }
             guard let base = baseRef(of: entry.repo) else { continue }
             let inUse = checkedOut(in: entry.repo)
+            expireBackups(in: entry.repo)
 
             var wanted = entry.merged
             if includeGone { wanted += entry.gone }
@@ -192,8 +224,18 @@ enum BranchScanner {
                 }
                 guard safe else { failed += 1; continue }
 
+                // O hash de agora, não o da varredura: a branch pode ter andado.
+                let current = WorktreeScanner.git(["rev-parse", "--short", ref], in: entry.repo)
+                guard current.ok, !current.out.isEmpty else { failed += 1; continue }
+                let stamp = Int(Date().timeIntervalSince1970)
+                let backup = "refs/devclean/backup/\(stamp)-\(current.out)/\(branch.name)"
+                guard WorktreeScanner.git(["update-ref", backup, ref], in: entry.repo).ok else {
+                    failed += 1
+                    continue
+                }
+
                 if WorktreeScanner.git(["branch", "-D", branch.name], in: entry.repo).ok {
-                    removed += 1
+                    removed.append(RemovedBranch(repo: entry.repo, name: branch.name, sha: current.out))
                 } else {
                     failed += 1
                 }

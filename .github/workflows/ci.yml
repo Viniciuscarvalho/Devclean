@@ -1,7 +1,7 @@
 name: CI
 
-# Barato de propósito: só Linux (minutos de macOS custam ~10x mais).
-# O build do app no macOS fica em macos.yml e só roda quando o código dele muda.
+# Rápido: só Linux. O build do app e os testes no macOS ficam em macos.yml
+# e só rodam quando o código deles muda.
 
 on:
   push:

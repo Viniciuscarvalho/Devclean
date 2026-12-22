@@ -6,6 +6,24 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.5.1]
+
+Safety fixes. If you use 1.5.0, please update.
+
+### Fixed
+- `--repo DIR --apply` also ran the whole cache cleaning. It now touches only that project's branches.
+- `--gc` could collect the commit of a branch that had just been deleted, so the printed hash was useless.
+  The commit is now kept under `refs/devclean/backup` for 30 days.
+- The app promised a hash and never showed it. It now lists the removed branches and copies the restore commands.
+- A worktree with a git-ignored file that exists only there (such as `.env`) was removed. It is now kept.
+- A worktree whose state git could not read was treated as clean by the CLI. It is now kept.
+- `--repo .` silently did nothing. Relative paths work, and an invalid project exits with an error.
+- The app cleaned VS Code, Cursor, Slack and Chrome caches while they were open. Each is now its own row and
+  waits for its app to be closed.
+
+### Changed
+- The app is compiled, and the tests run with the system bash, on macOS in every pull request that changes them.
+
 ## [1.5.0]
 
 ### Added
@@ -44,6 +62,7 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 ### Project
 - MIT license, CI (ShellCheck, smoke tests, macOS build), release workflow on `v*` tags.
 
-[Unreleased]: https://github.com/Viniciuscarvalho/devclean/compare/v1.5.0...HEAD
+[Unreleased]: https://github.com/Viniciuscarvalho/devclean/compare/v1.5.1...HEAD
+[1.5.1]: https://github.com/Viniciuscarvalho/devclean/compare/v1.5.0...v1.5.1
 [1.5.0]: https://github.com/Viniciuscarvalho/devclean/compare/v1.4.0...v1.5.0
 [1.4.0]: https://github.com/Viniciuscarvalho/devclean/releases/tag/v1.4.0

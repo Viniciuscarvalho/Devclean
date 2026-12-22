@@ -6,10 +6,16 @@ set -u
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 SCRIPT="$ROOT/scripts/devclean.sh"
 
-TMP="$(mktemp -d)"
+TMP="$(cd "$(mktemp -d)" && pwd -P)"   # caminho real: no macOS /var é link para /private/var
 trap 'rm -rf "$TMP"' EXIT
 export HOME="$TMP/home"
 mkdir -p "$HOME"
+
+# Ferramentas que agem fora da HOME falsa (brew, simctl, npm…) viram stubs:
+# rodar o teste no seu Mac não pode limpar nada de verdade.
+mkdir -p "$TMP/bin"
+for tool in brew xcrun npm docker colima; do printf '#!/bin/sh\nexit 0\n' > "$TMP/bin/$tool"; chmod +x "$TMP/bin/$tool"; done
+export PATH="$TMP/bin:$PATH"
 
 PASS=0
 FAIL=0
@@ -20,7 +26,8 @@ check_kept()    { if exists "$1"; then ok "mantido: ${1#"$HOME"/}"; else fail "f
 check_removed() { if exists "$1"; then fail "deveria ter sido removido: ${1#"$HOME"/}"; else ok "removido: ${1#"$HOME"/}"; fi; }
 
 mk() { mkdir -p "$(dirname "$1")"; dd if=/dev/zero of="$1" bs=1k count="${2:-4}" 2>/dev/null; }
-age() { find "$1" -exec touch -d "$2 days ago" {} + ; }
+days_ago() { date -d "$1 days ago" +%Y%m%d%H%M 2>/dev/null || date -v-"$1"d +%Y%m%d%H%M; }   # GNU ou BSD
+age() { find "$1" -exec touch -t "$(days_ago "$2")" {} + ; }
 
 # ---------- fixtures ----------
 # DerivedData: um projeto parado e um ativo (build recente dentro de Logs/)
@@ -152,6 +159,62 @@ if command -v git >/dev/null 2>&1; then
   "$SCRIPT" --apply --branches --branch-days 0 --root "$HOME/Code" >/dev/null 2>&1
   check_branch_removed "$C" feita-c
   check_branch_kept    "$C" main
+
+  # ---------- regressões do 1.5.1 ----------
+  echo "regressões 1.5.1"
+  OLD="2026-01-01T10:00:00"
+  R="$HOME/Code/projr"
+  git init -q "$R"; printf '.env\nnode_modules/\n.claude/\n' > "$R/.gitignore"; echo a > "$R/a"
+  git -C "$R" add .; git -C "$R" commit -qm um
+  git init -q --bare "$TMP/remotor.git"
+  git -C "$R" remote add origin "$TMP/remotor.git"; git -C "$R" push -q origin main 2>/dev/null
+  echo IGUAL=1 > "$R/.env"
+
+  # 1. --repo age SÓ no projeto: caches de fora ficam
+  mk "$DD/Outro-xyz/Build/o.o"; age "$DD/Outro-xyz" 40; mk "$G/build-cache-9/x"
+  git -C "$R" branch pronta
+  (cd "$R" && "$SCRIPT" --apply --repo . --branch-days 0 >/dev/null 2>&1)
+  check_kept "$DD/Outro-xyz"
+  check_kept "$G/build-cache-9"
+  check_branch_removed "$R" pronta           # 2. e "--repo ." funciona
+
+  # --repo que não é repositório avisa e sai com erro
+  if "$SCRIPT" --repo "$HOME/Library" >/dev/null 2>&1; then fail "--repo inválido saiu com 0"; else ok "--repo inválido sai com erro"; fi
+
+  # 3. branch com remoto apagado + gc: o commit continua recuperável.
+  #    Criada sem checkout e com objetos velhos: o gc apagaria sem o backup.
+  SQ=$(echo squash | GIT_AUTHOR_DATE=$OLD GIT_COMMITTER_DATE=$OLD git -C "$R" commit-tree "$(git -C "$R" rev-parse 'HEAD^{tree}')" -p HEAD)
+  GIT_COMMITTER_DATE=$OLD git -C "$R" branch squash "$SQ"
+  git -C "$R" push -q -u origin squash 2>/dev/null; git -C "$R" push -q origin --delete squash 2>/dev/null
+  git -C "$R" fetch -q --prune origin 2>/dev/null
+  age "$R/.git/objects" 40
+  "$SCRIPT" --apply --repo "$R" --branch-gone --gc >/dev/null 2>&1
+  check_branch_removed "$R" squash
+  if git -C "$R" branch squash "$SQ" 2>/dev/null; then ok "branch recuperada pelo hash depois do gc"; else fail "commit perdido depois do gc"; fi
+
+  # backup com mais de 30 dias expira; o recente fica
+  git -C "$R" update-ref "refs/devclean/backup/1000000000-aaa/velha" "$SQ"
+  "$SCRIPT" --apply --repo "$R" --branch-days 0 >/dev/null 2>&1
+  if git -C "$R" rev-parse -q --verify refs/devclean/backup/1000000000-aaa/velha >/dev/null; then fail "backup antigo não expirou"; else ok "backup antigo expirou"; fi
+  if [ -n "$(git -C "$R" for-each-ref refs/devclean/backup)" ]; then ok "backup recente mantido"; else fail "backup recente sumiu"; fi
+
+  # 4. worktree com arquivo ignorado que só existe nela fica
+  for n in env copia deps pasta; do git -C "$R" worktree add -q "$HOME/Code/wt-$n" -b "wt-$n"; done
+  echo SEGREDO=1 > "$HOME/Code/wt-env/.env"                    # diferente do principal
+  echo IGUAL=1   > "$HOME/Code/wt-copia/.env"                  # cópia idêntica do principal
+  mk "$HOME/Code/wt-deps/node_modules/x/index.js"              # recriável
+  mk "$HOME/Code/wt-pasta/.claude/notas.md"                    # pasta ignorada desconhecida
+  for n in env copia deps pasta; do age "$HOME/Code/wt-$n" 30; done
+  "$SCRIPT" --apply --root "$HOME/Code" >/dev/null 2>&1
+  check_kept    "$HOME/Code/wt-env/.env"
+  check_kept    "$HOME/Code/wt-pasta/.claude/notas.md"
+  check_removed "$HOME/Code/wt-copia"
+  check_removed "$HOME/Code/wt-deps"
+
+  # git ilegível não pode passar por "limpa"
+  git -C "$R" worktree add -q "$HOME/Code/wt-quebrada" -b wt-quebrada
+  echo lixo > "$(git -C "$HOME/Code/wt-quebrada" rev-parse --git-dir)/index"; age "$HOME/Code/wt-quebrada" 30
+  if "$SCRIPT" --root "$HOME/Code" 2>/dev/null | grep -q "removeria.*wt-quebrada"; then fail "worktree ilegível tratada como limpa"; else ok "worktree ilegível mantida"; fi
 else
   echo "git não encontrado: pulando os testes de worktree"
 fi

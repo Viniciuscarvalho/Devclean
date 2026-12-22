@@ -69,23 +69,16 @@ enum Catalog {
         Root(url: h(path), filter: filter)
     }
 
-    /// Caches do Chromium de editores e apps. Montado com laços simples: uma
-    /// expressão única com flatMap e + costuma estourar o tempo do type-checker.
-    private static let editorRoots: [Root] = {
+    /// Caches de um app Electron. Laço simples de propósito: expressões longas
+    /// com flatMap e + costumam estourar o tempo do type-checker.
+    private static func electron(_ app: String, _ dirs: [String]) -> [Root] {
         var list: [Root] = []
-        let electron = ["Cache", "CachedData", "CachedExtensionVSIXs", "Code Cache", "GPUCache"]
-        for app in ["Code", "Cursor"] {
-            for dir in electron {
-                list.append(Catalog.r("Library/Application Support/\(app)/\(dir)"))
-            }
-        }
-        let slack = ["Cache", "Code Cache", "GPUCache", "Service Worker/CacheStorage"]
-        for dir in slack {
-            list.append(Catalog.r("Library/Application Support/Slack/\(dir)"))
-        }
-        list.append(Catalog.r("Library/Caches/Google/Chrome"))
+        for dir in dirs { list.append(Catalog.r("Library/Application Support/\(app)/\(dir)")) }
         return list
-    }()
+    }
+
+    private static let editorDirs = ["Cache", "CachedData", "CachedExtensionVSIXs", "Code Cache", "GPUCache"]
+    private static let slackDirs = ["Cache", "Code Cache", "GPUCache", "Service Worker/CacheStorage"]
 
     static let targets: [Target] = [
         Target(id: "derived", title: "Xcode DerivedData",
@@ -148,10 +141,23 @@ enum Catalog {
                        r(".cargo/registry/cache"), r(".cargo/registry/src"),
                        r(".cargo/git/checkouts")],
                policy: .fixed(30)),
-        Target(id: "editors", title: "VS Code, Cursor, Slack e Chrome",
-               detail: "Caches do Chromium. Feche os apps antes.",
-               symbol: "macwindow",
-               roots: editorRoots),
+        // Um item por app: cada um só é limpo com o próprio app fechado.
+        Target(id: "vscode", title: "VS Code",
+               detail: "Caches do Chromium e extensões baixadas.",
+               symbol: "macwindow", roots: electron("Code", editorDirs),
+               blockedByBundleID: "com.microsoft.VSCode", blockedByName: "VS Code"),
+        Target(id: "cursor", title: "Cursor",
+               detail: "Caches do Chromium e extensões baixadas.",
+               symbol: "macwindow", roots: electron("Cursor", editorDirs),
+               blockedByBundleID: "com.todesktop.230313mzl4w4u92", blockedByName: "Cursor"),
+        Target(id: "slack", title: "Slack",
+               detail: "Caches do Chromium.",
+               symbol: "number", roots: electron("Slack", slackDirs),
+               blockedByBundleID: "com.tinyspeck.slackmacgap", blockedByName: "Slack"),
+        Target(id: "chrome", title: "Chrome",
+               detail: "Cache de páginas. Não toca em senhas nem histórico.",
+               symbol: "globe", roots: [r("Library/Caches/Google/Chrome")],
+               blockedByBundleID: "com.google.Chrome", blockedByName: "Chrome"),
         Target(id: "logs", title: "Logs e relatórios de crash",
                detail: "Itens sem atividade há mais de 30 dias.",
                symbol: "doc.plaintext",

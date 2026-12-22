@@ -205,10 +205,34 @@ struct ContentView: View {
                 if !model.branchRows.isEmpty {
                     branchesBlock
                 }
+
+                if !model.removedBranches.isEmpty {
+                    removedBranchesBlock
+                }
             }
             .padding(.top, 6)
         }
         .font(.caption)
+    }
+
+    private var removedBranchesBlock: some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Divider()
+            HStack {
+                Text("Branches removidas agora").font(.caption)
+                Spacer()
+                Button("Copiar comandos para recuperar") { model.copyRestoreCommands() }
+                    .controlSize(.small)
+            }
+            ForEach(model.removedBranches) { item in
+                Text("\(item.name)  \(item.sha)")
+                    .font(.caption2.monospaced()).foregroundStyle(.secondary)
+                    .lineLimit(1).truncationMode(.middle)
+                    .textSelection(.enabled)
+            }
+            Text("Os commits ficam guardados por \(BranchScanner.backupDays) dias.")
+                .font(.caption2).foregroundStyle(.secondary)
+        }
     }
 
     private var branchesBlock: some View {
@@ -234,7 +258,7 @@ struct ContentView: View {
 
             if confirmingBranches {
                 HStack {
-                    Text("Apagar \(model.selectedBranchCount) branch(es)? Dá para recuperar pelo hash.")
+                    Text("Apagar \(model.selectedBranchCount) branch(es)? Os hashes aparecem depois, para recuperar.")
                         .font(.caption2)
                     Spacer()
                     Button("Cancelar") { confirmingBranches = false }
@@ -291,7 +315,7 @@ struct ContentView: View {
                 .frame(width: 16).foregroundStyle(.secondary)
             VStack(alignment: .leading, spacing: 1) {
                 Text("Worktrees de execuções").font(.caption)
-                Text("\(model.eligibleWorktrees.count) removíveis · \(model.keptWorktrees) mantidas (alterações, commits fora do remoto ou recentes)")
+                Text("\(model.eligibleWorktrees.count) removíveis · \(model.keptWorktrees) mantidas (alterações, commits fora do remoto, .env próprio ou recentes)")
                     .font(.caption2).foregroundStyle(.secondary).lineLimit(2)
             }
             Spacer()
