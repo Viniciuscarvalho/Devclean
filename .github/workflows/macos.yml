@@ -48,14 +48,19 @@ jobs:
           if [ "$GITHUB_EVENT_NAME" = pull_request ]; then REF="refs/pull/${PR_NUMBER}/head"; else REF="$GITHUB_SHA"; fi
           git fetch -q --depth=1 origin "$REF"
           git checkout -q FETCH_HEAD
-      # O bash 3.2 e o find/date do BSD são os que o usuário tem de verdade.
-      - name: Smoke tests on macOS (fake HOME)
-        run: /bin/bash tests/smoke.sh
-      - name: Build DevClean.app
-        run: scripts/build-app.sh
+      - name: Build DevClean.app (universal)
+        run: UNIVERSAL=1 scripts/build-app.sh
+      - name: Unit tests (DevCleanCore)
+        run: swift test
+      # Testa a CLI que vai dentro do app, com o bash 3.2 e as ferramentas BSD do sistema.
+      - name: Smoke tests (CLI on a fake HOME)
+        run: DEVCLEAN_BIN="$PWD/build/DevClean.app/Contents/Helpers/devclean" /bin/bash tests/smoke.sh
       - name: Check the bundle
         run: |
-          test -x build/DevClean.app/Contents/MacOS/DevClean
+          for bin in MacOS/DevClean Helpers/devclean; do
+            lipo "build/DevClean.app/Contents/$bin" -verify_arch arm64 x86_64
+          done
+          build/DevClean.app/Contents/Helpers/devclean --help > /dev/null
           test -f build/DevClean.app/Contents/Resources/devclean-watch.sh
           test -f build/DevClean.app/Contents/Resources/AppIcon.icns
           codesign --verify --verbose build/DevClean.app

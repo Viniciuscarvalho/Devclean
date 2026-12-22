@@ -1,33 +1,34 @@
 import Foundation
 
 /// Um grupo de processos com o mesmo nome (ex.: vários "claude").
-struct MemoryProcess: Identifiable, Sendable {
-    let name: String
-    let count: Int
-    let rssKB: Int64
-    var id: String { name }
+public struct MemoryProcess: Identifiable, Sendable {
+    public let name: String
+    public let count: Int
+    public let rssKB: Int64
+    public var id: String { name }
 }
 
 /// Uma ação que libera memória sem apagar nada. Sempre pede confirmação na interface.
-struct MemoryAction: Identifiable, Sendable {
-    let id: String
-    let title: String
-    let explain: String
+public struct MemoryAction: Identifiable, Sendable {
+    public let id: String
+    public let title: String
+    public let explain: String
     /// Padrão para `pgrep -f`: a ação só aparece se houver algo rodando.
-    let detect: String
-    let command: [String]
-    var path: String? = nil
+    public let detect: String
+    public let command: [String]
+    public var path: String? = nil
 }
 
-struct MemorySnapshot: Sendable {
-    var swapUsedMB: Double = 0
-    var swapTotalMB: Double = 0
-    var top: [MemoryProcess] = []
-    var applicable: [MemoryAction] = []
+public struct MemorySnapshot: Sendable {
+    public var swapUsedMB: Double = 0
+    public var swapTotalMB: Double = 0
+    public var top: [MemoryProcess] = []
+    public var applicable: [MemoryAction] = []
+    public init() {}
 }
 
-enum MemoryProbe {
-    static let actions: [MemoryAction] = [
+public enum MemoryProbe {
+    public static let actions: [MemoryAction] = [
         MemoryAction(id: "gradle", title: "Parar daemons do Gradle",
                      explain: "Encerra os processos Java do Gradle. O próximo build os inicia de novo; um build em andamento é interrompido.",
                      detect: "GradleDaemon",
@@ -51,7 +52,7 @@ enum MemoryProbe {
                      command: ["/usr/bin/pkill", "-f", "ollama runner"]),
     ]
 
-    static func snapshot() -> MemorySnapshot {
+    public static func snapshot() -> MemorySnapshot {
         var snap = MemorySnapshot()
         if let text = ProcessRunner.text(["/usr/sbin/sysctl", "-n", "vm.swapusage"]) {
             snap.swapUsedMB = megabytes(in: text, key: "used")
@@ -64,8 +65,8 @@ enum MemoryProbe {
         return snap
     }
 
-    static func run(_ action: MemoryAction) -> Bool {
-        ProcessRunner.status(action.command, path: action.path) == 0
+    public static func run(_ action: MemoryAction) -> Bool {
+        ProcessRunner.status(action.command, environment: action.path.map { ["PATH": $0] } ?? [:]) == 0
     }
 
     private static func isRunning(_ pattern: String) -> Bool {

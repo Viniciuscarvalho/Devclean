@@ -80,19 +80,22 @@ Para atualizar depois é igual: `git pull && scripts/update.sh`.
 <summary><b>🅲 Só quero a linha de comando</b> (sem app)</summary>
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/Viniciuscarvalho/devclean/main/scripts/devclean.sh -o devclean.sh
-chmod +x devclean.sh
+unzip devclean-cli-<version>.zip          # do release mais recente
+sudo mv devclean /usr/local/bin/
 
-./devclean.sh                 # SIMULAÇÃO: mostra o que seria removido e não apaga nada
-./devclean.sh --apply         # remove de verdade
+devclean                 # SIMULAÇÃO: mostra o que seria removido e não apaga nada
+devclean --apply         # remove de verdade
 ```
 
-Para limpar sozinho (todo dia às 10:17, só se houver menos de 100 GB livres):
+Se o macOS bloquear: `xattr -d com.apple.quarantine /usr/local/bin/devclean`. Já tem o app? A mesma ferramenta
+vem dentro dele: `/Applications/DevClean.app/Contents/Helpers/devclean`. Num clone, `scripts/devclean.sh` a executa.
+
+Mantenha limpo automaticamente (todo dia às 10:17, só com menos de 100 GB livres):
 
 ```bash
-./devclean.sh --install-agent
-./devclean.sh --install-agent --agent-if-low 60    # outro limite
-./devclean.sh --uninstall-agent
+devclean --install-agent
+devclean --install-agent --agent-if-low 60    # outro limite
+devclean --uninstall-agent
 ```
 
 </details>

@@ -28,13 +28,15 @@ jobs:
           echo "BUILD_NUMBER=${GITHUB_RUN_NUMBER}" >> "$GITHUB_ENV"
 
       - name: Build DevClean.app
-        run: scripts/build-app.sh
+        run: UNIVERSAL=1 scripts/build-app.sh
 
       - name: Package
         run: |
           ditto -c -k --keepParent build/DevClean.app "DevClean-${VERSION}.zip"
           shasum -a 256 "DevClean-${VERSION}.zip" > "DevClean-${VERSION}.zip.sha256"
           cat "DevClean-${VERSION}.zip.sha256"
+          ditto -c -k build/DevClean.app/Contents/Helpers/devclean "devclean-cli-${VERSION}.zip"
+          shasum -a 256 "devclean-cli-${VERSION}.zip" > "devclean-cli-${VERSION}.zip.sha256"
 
       - name: Create the release
         env:
@@ -42,5 +44,6 @@ jobs:
         run: |
           gh release create "${GITHUB_REF_NAME}" \
             "DevClean-${VERSION}.zip" "DevClean-${VERSION}.zip.sha256" \
+            "devclean-cli-${VERSION}.zip" "devclean-cli-${VERSION}.zip.sha256" \
             --title "DevClean ${VERSION}" \
             --generate-notes

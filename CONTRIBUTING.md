@@ -7,20 +7,24 @@ Thanks for helping. DevClean deletes files on people's machines, so the bar for 
 
 | Path | What it is |
 |---|---|
-| `Sources/DevClean/` | The menu bar app (SwiftUI, macOS 13+, SwiftPM, no dependencies) |
-| `scripts/devclean.sh` | The command-line cleaner (dry run by default) |
+| `Sources/DevCleanCore/` | **All the rules.** No UI, no dependencies; builds and is tested on Linux too |
+| `Sources/DevClean/` | The menu bar app (SwiftUI, macOS 13+), only the screen |
+| `Sources/devclean-cli/` | The command line (dry run by default) |
+| `scripts/devclean.sh` | Finds the CLI and passes the flags on |
 | `scripts/devclean-watch.sh` | Finds what is filling the disk and records history |
 | `scripts/devclean-audit.sh` | Read-only audit of space DevClean does not cover yet |
 | `scripts/build-app.sh` | Builds `build/DevClean.app` (ad-hoc signed) |
 | `scripts/update.sh` | Builds and replaces `/Applications/DevClean.app` |
-| `tests/smoke.sh` | Runs the cleaner against a throwaway fake `$HOME` |
+| `tests/DevCleanCoreTests/` | Unit tests for the rules |
+| `tests/smoke.sh` | Runs the CLI against a throwaway fake `$HOME` |
 
 ## Setup
 
 ```bash
 git clone https://github.com/Viniciuscarvalho/devclean.git
 cd devclean
-tests/smoke.sh            # shell tests, safe to run anywhere (uses a temp HOME)
+swift test                # rules, safe to run anywhere (temp folders)
+swift build && DEVCLEAN_BIN=.build/debug/devclean-cli tests/smoke.sh   # CLI on a temp HOME
 scripts/build-app.sh      # needs macOS 13+ and Xcode / Swift 5.9+
 ```
 
@@ -28,13 +32,10 @@ Linting: `shellcheck -s bash --severity=warning scripts/*.sh tests/*.sh`
 
 ## Adding something to clean
 
-A target has to exist in **both** places, so the app and the CLI never disagree:
-
-1. `Sources/DevClean/Targets.swift` — add a `Target` (or a `custom` kind in `CustomItems.swift`
-   when the items are discovered at run time).
-2. `scripts/devclean.sh` — add the matching section.
-3. `tests/smoke.sh` — add a fixture and an assertion for what is removed **and what is kept**.
-4. `CHANGELOG.md`.
+1. `Sources/DevCleanCore/Catalog.swift` — add a `Target`. The app and the CLI both read this list.
+   If the items need special discovery, add a case to `Discovery` and handle it in `Discovery.swift`.
+2. `tests/DevCleanCoreTests/` — test what is removed **and what is kept**.
+3. `CHANGELOG.md`.
 
 Decide the category honestly:
 
@@ -69,8 +70,8 @@ These are invariants. A change that weakens one will not be merged.
 
 Standard runners are free for public repositories, but keep runs short and scoped anyway:
 
-- `ci.yml` (Linux, ~1 min): syntax check, ShellCheck, `tests/smoke.sh`. Runs on every PR.
-- `macos.yml` (macOS): runs `tests/smoke.sh` with the system bash 3.2 and builds the app. Runs on PRs and
+- `ci.yml` (Linux): ShellCheck, `swift test` and `tests/smoke.sh` against the CLI. Runs on every PR.
+- `macos.yml` (macOS): builds the universal app and repeats the tests with the system tools. Runs on PRs and
   pushes to `main` that change the app, the scripts or the tests. 12-minute timeout, superseded runs are
   cancelled. If the repository ever becomes private, drop its `pull_request` trigger.
 - `release.yml`: only on `v*` tags.

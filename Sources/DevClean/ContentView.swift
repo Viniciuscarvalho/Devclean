@@ -1,4 +1,5 @@
 import AppKit
+import DevCleanCore
 import SwiftUI
 
 /// Mede a altura do conteúdo para o scroll não colapsar nem estourar a tela.
@@ -65,7 +66,7 @@ struct ContentView: View {
         .task {
             await model.refreshGrowth()
             await model.refreshMemory()
-            await model.scan()
+            await model.scanIfNeeded()
         }
     }
 
@@ -91,8 +92,9 @@ struct ContentView: View {
 
     private var categories: some View {
         VStack(alignment: .leading, spacing: 10) {
+            let visible = model.visibleRowIDs
             ForEach($model.rows) { $row in
-                RowView(row: $row)
+                if visible.contains(row.id) { RowView(row: $row) }
             }
         }
     }
@@ -111,9 +113,11 @@ struct ContentView: View {
     }
 
     private var actionBar: some View {
-        HStack {
+        let plan = model.plan
+        let label = CleanerModel.format(plan.estimatedBytes)
+        return HStack {
             if confirming {
-                Text("Apagar \(CleanerModel.format(model.selectedBytes))? Não dá para desfazer.")
+                Text("Apagar \(label)? Não dá para desfazer.")
                     .font(.caption)
                 Spacer()
                 Button("Cancelar") { confirming = false }
@@ -130,9 +134,9 @@ struct ContentView: View {
                         .font(.caption).foregroundStyle(.secondary)
                 }
                 Spacer()
-                Button("Limpar \(CleanerModel.format(model.selectedBytes))") { confirming = true }
+                Button("Limpar \(label)") { confirming = true }
                     .buttonStyle(.borderedProminent)
-                    .disabled(!model.hasSelection || model.scanning || model.cleaning)
+                    .disabled(plan.isEmpty || model.scanning || model.cleaning)
             }
         }
     }
@@ -286,9 +290,7 @@ struct ContentView: View {
 
     private func branchRow(_ entry: RepoBranches) -> some View {
         let count = model.branchCount(entry)
-        var shown: [BranchCandidate] = entry.merged
-        if model.branchIncludeGone { shown += entry.gone }
-        let names: [String] = shown.map { $0.name }
+        let names: [String] = entry.candidates(includeGone: model.branchIncludeGone).map { $0.name }
         return HStack(alignment: .top, spacing: 8) {
             Toggle("", isOn: Binding(
                 get: { model.branchSelected.contains(entry.repo) },
@@ -423,8 +425,11 @@ struct ContentView: View {
     }
 
     private var infoSection: some View {
-        DisclosureGroup("Só informativo (o app nunca apaga)") {
+        DisclosureGroup("Só informativo (o app nunca apaga)", isExpanded: $model.infosExpanded) {
             VStack(alignment: .leading, spacing: 6) {
+                if model.measuringInfos {
+                    ProgressView().controlSize(.small)
+                }
                 ForEach(model.infos.filter { $0.size > 0 }) { info in
                     HStack {
                         VStack(alignment: .leading, spacing: 1) {
@@ -435,7 +440,7 @@ struct ContentView: View {
                         }
                         Spacer()
                         Text(CleanerModel.format(info.size)).font(.caption).monospacedDigit()
-                        Button { model.reveal(info.folder.url) } label: {
+                        Button { model.reveal(URL(fileURLWithPath: info.folder.path)) } label: {
                             Image(systemName: "magnifyingglass")
                         }
                         .buttonStyle(.borderless)

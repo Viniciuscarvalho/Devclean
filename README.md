@@ -84,19 +84,22 @@ Updating later is the same: `git pull && scripts/update.sh`.
 <summary><b>🅲 I only want the command line</b> (no app)</summary>
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/Viniciuscarvalho/devclean/main/scripts/devclean.sh -o devclean.sh
-chmod +x devclean.sh
+unzip devclean-cli-<version>.zip          # from the latest release
+sudo mv devclean /usr/local/bin/
 
-./devclean.sh                 # DRY RUN: shows what would be removed, deletes nothing
-./devclean.sh --apply         # actually removes it
+devclean                 # DRY RUN: shows what would be removed, deletes nothing
+devclean --apply         # actually removes it
 ```
+
+If macOS blocks it: `xattr -d com.apple.quarantine /usr/local/bin/devclean`. Already have the app? The same tool
+is inside it: `/Applications/DevClean.app/Contents/Helpers/devclean`. In a clone, `scripts/devclean.sh` runs it.
 
 Keep it clean automatically (daily at 10:17, only when free space is below 100 GB):
 
 ```bash
-./devclean.sh --install-agent
-./devclean.sh --install-agent --agent-if-low 60    # different threshold
-./devclean.sh --uninstall-agent
+devclean --install-agent
+devclean --install-agent --agent-if-low 60    # different threshold
+devclean --uninstall-agent
 ```
 
 </details>
@@ -233,8 +236,8 @@ flowchart TD
 - Dry run by default in the CLI; confirmation in the app.
 - Nothing outside `$HOME` (or the roots you pick) is ever deleted, and never `$HOME` itself.
 - No network, no telemetry. Only tools you already have are invoked (`git`, `xcrun`, `docker`).
-- The rules are written down in [CONTRIBUTING.md](CONTRIBUTING.md#safety-rules) and exercised by
-  `tests/smoke.sh`, which runs the cleaner against a throwaway fake `$HOME`.
+- The rules are written down in [CONTRIBUTING.md](CONTRIBUTING.md#safety-rules) and live in one place, `Sources/DevCleanCore`,
+  used by both the app and the CLI. Unit tests and `tests/smoke.sh` exercise them on a throwaway fake `$HOME`.
 
 ## Disk filling up fast? Start here
 
@@ -364,7 +367,8 @@ cask are the more realistic next steps.
 <details>
 <summary><b>Does it work on Intel Macs? Older macOS?</b></summary>
 
-It targets macOS 13+. It is built on Apple silicon runners; an Intel build is not yet verified.
+It targets macOS 13+. Since 1.6 the download is a universal binary (Apple silicon and Intel). CI builds both,
+but the Intel half has not been tried on a real Intel Mac yet; reports are welcome.
 
 </details>
 
@@ -387,14 +391,14 @@ rm -rf /Applications/DevClean.app ~/.devclean   # the app and its history
 - [ ] Screenshots in this README
 - [ ] More targets: Flutter / Dart, Unity, JetBrains caches, Bazel
 - [ ] Per-simulator view with sizes
-- [ ] Intel build verification
+- [ ] Confirmation on a real Intel Mac
 
 Ideas and cache reports are welcome: see [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Contributing
 
 Pull requests are welcome. Read [CONTRIBUTING.md](CONTRIBUTING.md) first, especially the
-[safety rules](CONTRIBUTING.md#safety-rules). Run `tests/smoke.sh` before opening a PR.
+[safety rules](CONTRIBUTING.md#safety-rules). Run `swift test` and `tests/smoke.sh` before opening a PR.
 
 ## License
 

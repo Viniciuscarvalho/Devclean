@@ -10,6 +10,7 @@ TMP="$(cd "$(mktemp -d)" && pwd -P)"   # caminho real: no macOS /var é link par
 trap 'rm -rf "$TMP"' EXIT
 export HOME="$TMP/home"
 mkdir -p "$HOME"
+export GIT_CONFIG_GLOBAL="$HOME/.gitconfig"   # nunca escreve na configuração de git de quem roda o teste
 
 # Ferramentas que agem fora da HOME falsa (brew, simctl, npm…) viram stubs:
 # rodar o teste no seu Mac não pode limpar nada de verdade.

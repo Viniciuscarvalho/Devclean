@@ -1,40 +1,40 @@
 import Foundation
 
 /// Um registro do devclean-watch: espaço livre e swap num instante.
-struct HistorySample: Identifiable, Sendable {
-    let date: Date
-    let freeKB: Int64
-    let swapMB: Int
-    let url: URL
-    var id: URL { url }
+public struct HistorySample: Identifiable, Sendable {
+    public let date: Date
+    public let freeKB: Int64
+    public let swapMB: Int
+    public let url: URL
+    public var id: URL { url }
 }
 
 /// Uma pasta que cresceu entre dois registros.
-struct Grower: Identifiable, Sendable {
-    let path: String
-    let deltaKB: Int64
-    let nowKB: Int64
-    var id: String { path }
+public struct Grower: Identifiable, Sendable {
+    public let path: String
+    public let deltaKB: Int64
+    public let nowKB: Int64
+    public var id: String { path }
 }
 
 /// Lê o histórico gravado pelo devclean-watch.sh (em ~/.devclean/history) e instala o agendamento.
-enum GrowthMonitor {
+public enum GrowthMonitor {
     private static let home = FileManager.default.homeDirectoryForCurrentUser
 
-    static var historyDir: URL { home.appendingPathComponent(".devclean/history", isDirectory: true) }
-    static var installedScript: URL { home.appendingPathComponent(".devclean/bin/devclean-watch.sh") }
-    static var launchAgent: URL {
+    public static var historyDir: URL { home.appendingPathComponent(".devclean/history", isDirectory: true) }
+    public static var installedScript: URL { home.appendingPathComponent(".devclean/bin/devclean-watch.sh") }
+    public static var launchAgent: URL {
         home.appendingPathComponent("Library/LaunchAgents/dev.vinicius.devclean.watch.plist")
     }
 
-    static var watcherInstalled: Bool {
+    public static var watcherInstalled: Bool {
         FileManager.default.fileExists(atPath: launchAgent.path)
     }
 
     // MARK: - Registros
 
     /// Os `limit` registros mais recentes, do mais antigo para o mais novo.
-    static func samples(limit: Int) -> [HistorySample] {
+    public static func samples(limit: Int) -> [HistorySample] {
         let fm = FileManager.default
         guard let urls = try? fm.contentsOfDirectory(at: historyDir, includingPropertiesForKeys: nil) else {
             return []
@@ -75,7 +75,7 @@ enum GrowthMonitor {
 
     /// Pastas que mais cresceram entre dois registros. Esconde a pasta-pai quando
     /// um filho já explica pelo menos 80% do crescimento.
-    static func growers(from a: HistorySample, to b: HistorySample,
+    public static func growers(from a: HistorySample, to b: HistorySample,
                         minKB: Int64 = 200 * 1024) -> [Grower] {
         let old = load(a.url)
         let new = load(b.url)
@@ -114,7 +114,7 @@ enum GrowthMonitor {
 
     /// Copia o script de dentro do app para ~/.devclean/bin e agenda um registro por hora.
     /// Devolve uma mensagem de erro, ou nil se deu certo.
-    static func installWatcher() -> String? {
+    public static func installWatcher() -> String? {
         guard let source = Bundle.main.url(forResource: "devclean-watch", withExtension: "sh") else {
             return "O script de monitoramento não está dentro do app. Recompile com build-app.sh."
         }
