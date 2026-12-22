@@ -1,16 +1,26 @@
 #!/bin/bash
 # Compila o DevClean e monta o DevClean.app (assinatura ad-hoc, uso local).
+# UNIVERSAL=1 gera um binário para Apple Silicon e Intel (exige o Xcode completo).
 set -euo pipefail
-VERSION="${VERSION:-1.5.1}"
+VERSION="${VERSION:-1.6.0}"
 BUILD_NUMBER="${BUILD_NUMBER:-1}"
 cd "$(dirname "$0")/.."
 
-swift build -c release
-BIN="$(swift build -c release --show-bin-path)/DevClean"
+build() {
+  if [ "${UNIVERSAL:-0}" = 1 ]; then swift build -c release --arch arm64 --arch x86_64 "$@"
+  else swift build -c release "$@"; fi
+}
+build
+BIN_DIR="$(build --show-bin-path)"
 
 rm -rf build/DevClean.app
 mkdir -p build/DevClean.app/Contents/MacOS
-cp "$BIN" build/DevClean.app/Contents/MacOS/DevClean
+cp "$BIN_DIR/DevClean" build/DevClean.app/Contents/MacOS/DevClean
+
+# A CLI vai junto. Fica em Helpers com outro nome: em MacOS/ colidiria com o DevClean
+# em discos que não diferenciam maiúsculas.
+mkdir -p build/DevClean.app/Contents/Helpers
+cp "$BIN_DIR/devclean-cli" build/DevClean.app/Contents/Helpers/devclean
 
 # Icone: regenera o .icns a partir do .iconset quando o iconutil existir
 # (assim basta editar Resources/AppIcon.svg e rodar make-icon.sh).
@@ -45,6 +55,7 @@ cat > build/DevClean.app/Contents/Info.plist <<PLIST
 </plist>
 PLIST
 
+codesign --force --sign - build/DevClean.app/Contents/Helpers/devclean
 codesign --force --sign - build/DevClean.app
 echo "Pronto: $(pwd)/build/DevClean.app"
 echo "Copie para /Applications e abra. Ele aparece so na barra de menu (sem icone no Dock)."

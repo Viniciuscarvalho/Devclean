@@ -1,4 +1,5 @@
 import AppKit
+import DevCleanCore
 import Foundation
 import ServiceManagement
 
@@ -6,7 +7,7 @@ import ServiceManagement
 final class CleanerModel: ObservableObject {
     struct Row: Identifiable {
         let target: Target
-        var items: [Item] = []
+        var scan = TargetScan()
         var selected: Bool
         var id: String { target.id }
         init(target: Target) {
@@ -20,8 +21,19 @@ final class CleanerModel: ObservableObject {
         var id: String { folder.id }
     }
 
-    @Published var rows: [Row] = Catalog.targets.map { Row(target: $0) }
-    @Published var infos: [Info] = Catalog.infoFolders.map { Info(folder: $0) }
+    private static let home = FileManager.default.homeDirectoryForCurrentUser.path
+    private static let catalog = Catalog(home: home)
+    /// Reabrir o menu dentro deste prazo reaproveita a última medição.
+    private static let scanLifetime: TimeInterval = 10 * 60
+
+    @Published var rows: [Row] = catalog.targets.map { Row(target: $0) }
+    @Published var infos: [Info] = catalog.infoFolders.map { Info(folder: $0) }
+    @Published var infosExpanded = false {
+        didSet { if infosExpanded { Task { await measureInfos() } } }
+    }
+    @Published var measuringInfos = false
+    private var lastScan: Date?
+    private var lastInfoScan: Date?
     @Published var scanning = false
     @Published var cleaning = false
     @Published var message: String?
@@ -43,7 +55,7 @@ final class CleanerModel: ObservableObject {
     @Published var worktrees: [WorktreeInfo] = []
     @Published var worktreesSelected = true
     @Published var branchRepos: [RepoBranches] = []
-    @Published var branchSelected: Set<URL> = []
+    @Published var branchSelected: Set<String> = []
     @Published var branchIncludeGone = false
     @Published var branchRunGC = false
     @Published var cleaningBranches = false
@@ -108,36 +120,31 @@ final class CleanerModel: ObservableObject {
 
     // MARK: - O que pode ser removido
 
-    func eligible(_ row: Row) -> [Item] {
-        switch row.target.policy {
-        case .always: return row.items
-        case .fixed(let n): return older(row.items, than: n)
-        case .global: return days == 0 ? row.items : older(row.items, than: days)
-        }
+    private var settings: CleanSettings {
+        var out = CleanSettings()
+        out.days = days
+        return out
     }
 
-    private func older(_ items: [Item], than days: Int) -> [Item] {
-        let cutoff = Date().addingTimeInterval(-Double(days) * 86_400)
-        return items.filter { $0.lastActivity < cutoff }
+    /// Categorias de ferramentas que existem neste Mac.
+    var visibleRowIDs: Set<String> {
+        // Antes da primeira medição ainda não dá para saber: mostra todas.
+        if lastScan == nil { return Set(rows.map { $0.id }) }
+        return Set(rows.filter { $0.scan.present }.map { $0.id })
+    }
+
+    func eligible(_ row: Row) -> [Item] {
+        let minDays = row.target.policy.minDays(settings)
+        return row.scan.items.filter { $0.isIdle(days: minDays) }
     }
 
     func bytes(_ row: Row) -> Int64 { eligible(row).reduce(0) { $0 + $1.size } }
 
     /// Nome do app que precisa ser fechado antes, se estiver rodando.
     func blocker(_ row: Row) -> String? {
-        guard let id = row.target.blockedByBundleID else { return nil }
-        let running = !NSRunningApplication.runningApplications(withBundleIdentifier: id).isEmpty
-        return running ? row.target.blockedByName : nil
-    }
-
-    /// Artefatos de projeto que entram na limpeza: tipo marcado e projeto parado
-    /// há mais tempo que o filtro de idade.
-    var eligibleArtifacts: [ProjectArtifact] {
-        let cutoff = Date().addingTimeInterval(-Double(days) * 86_400)
-        return artifacts.filter { artifact in
-            guard kindSelected[artifact.kind] == true else { return false }
-            return days == 0 || artifact.projectActivity < cutoff
-        }
+        guard let app = row.target.blockedBy else { return nil }
+        let running = !NSRunningApplication.runningApplications(withBundleIdentifier: app.bundleID).isEmpty
+        return running ? app.name : nil
     }
 
     func artifacts(ofKind id: String) -> [ProjectArtifact] {
@@ -146,74 +153,90 @@ final class CleanerModel: ObservableObject {
 
     /// Quanto esse tipo liberaria agora, já com o filtro de idade aplicado.
     func bytes(ofKind id: String) -> Int64 {
-        let cutoff = Date().addingTimeInterval(-Double(days) * 86_400)
-        return artifacts
-            .filter { $0.kind == id && (days == 0 || $0.projectActivity < cutoff) }
-            .reduce(0) { $0 + $1.size }
+        artifacts(ofKind: id).filter { $0.item.isIdle(days: days) }.reduce(0) { $0 + $1.item.size }
     }
 
-    /// Worktrees que passaram nas checagens de segurança e estão paradas além do filtro.
     /// No mínimo 1 dia, mesmo com "Qualquer idade": uma execução pode estar em andamento.
-    var eligibleWorktrees: [WorktreeInfo] {
-        let cutoff = Date().addingTimeInterval(-Double(max(days, 1)) * 86_400)
-        return worktrees.filter { $0.keepReason == nil && $0.lastActivity < cutoff }
-    }
+    private var worktreeDays: Int { max(days, 1) }
 
+    var eligibleWorktrees: [WorktreeInfo] { worktrees.filter { $0.isRemovable(days: worktreeDays) } }
     var keptWorktrees: Int { worktrees.count - eligibleWorktrees.count }
-
     var worktreeBytes: Int64 { eligibleWorktrees.reduce(0) { $0 + $1.size } }
 
-    var selectedBytes: Int64 {
-        rows.filter { $0.selected && blocker($0) == nil }.reduce(0) { $0 + bytes($1) }
-            + eligibleArtifacts.reduce(0) { $0 + $1.size }
-            + (worktreesSelected ? worktreeBytes : 0)
+    /// O que o botão Limpar faria agora. O total da tela e a limpeza saem deste mesmo plano.
+    var plan: CleanPlan {
+        var out = CleanPlan()
+        for row in rows where row.selected && row.scan.present && blocker(row) == nil {
+            if let command = row.target.command {
+                out.add(command: command)
+            } else {
+                out.add(row.scan.items, minDays: row.target.policy.minDays(settings))
+            }
+        }
+        let chosen = artifacts.filter { kindSelected[$0.kind] == true }
+        out.add(chosen.map { $0.item }, minDays: days)
+        if worktreesSelected { out.add(worktrees: worktrees, minDays: worktreeDays) }
+        return out
     }
 
-    var hasSelection: Bool {
-        rows.contains { $0.selected && blocker($0) == nil && ($0.target.command != nil || !eligible($0).isEmpty) }
-            || !eligibleArtifacts.isEmpty
-            || (worktreesSelected && !eligibleWorktrees.isEmpty)
-    }
+    private var area: SafeArea { SafeArea([Self.home] + projectRoots.map { $0.path }) }
 
     // MARK: - Ações
+
+    /// Ao abrir o menu: só mede de novo se a última medição já envelheceu.
+    func scanIfNeeded() async {
+        refreshDisk()
+        if let last = lastScan, Date().timeIntervalSince(last) < Self.scanLifetime { return }
+        await scan()
+    }
 
     func scan() async {
         guard !scanning, !cleaning else { return }
         scanning = true
-        let result = await DiskOps.scanAll(targets: Catalog.targets, infos: Catalog.infoFolders)
-        for i in rows.indices { rows[i].items = result.items[rows[i].id] ?? [] }
-        for i in infos.indices { infos[i].size = result.infoSizes[infos[i].id] ?? 0 }
+        let result = await Scanner.scan(Self.catalog)
+        for i in rows.indices { rows[i].scan = result[rows[i].id] ?? TargetScan() }
+        lastScan = Date()
+        lastInfoScan = nil
         refreshDisk()
         scanning = false
+        if infosExpanded { await measureInfos() }
+    }
+
+    /// As pastas só informativas são as maiores do disco; só são medidas com a seção aberta.
+    private func measureInfos() async {
+        guard !measuringInfos else { return }
+        if let last = lastInfoScan, Date().timeIntervalSince(last) < Self.scanLifetime { return }
+        measuringInfos = true
+        let sizes = await Scanner.measure(Self.catalog.infoFolders)
+        for i in infos.indices { infos[i].size = sizes[infos[i].id] ?? 0 }
+        lastInfoScan = Date()
+        measuringInfos = false
     }
 
     func clean() async {
-        guard !cleaning else { return }
-        var items: [Item] = []
-        var commands: [[String]] = []
-        for row in rows where row.selected && blocker(row) == nil {
-            if let c = row.target.command { commands.append(c) } else { items += eligible(row) }
-        }
-        items += eligibleArtifacts.map {
-            Item(url: $0.url, size: $0.size, lastActivity: $0.projectActivity)
-        }
+        guard !cleaning, !cleaningBranches else { return }
         cleaning = true
         message = nil
-        let toRemove = items
-        let toRun = commands
-        let allowed = [FileManager.default.homeDirectoryForCurrentUser.path]
-            + projectRoots.map { $0.path }
-        let wtToRemove: [WorktreeInfo] = worktreesSelected ? eligibleWorktrees : []
-        let outcome = await Task.detached(priority: .userInitiated) { () -> (freed: Int64, failed: Int) in
-            let files = DiskOps.remove(items: toRemove, commands: toRun, allowedPrefixes: allowed)
-            let trees = WorktreeScanner.remove(wtToRemove, allowedPrefixes: allowed)
-            return (files.freed + trees.freed, files.failed + trees.failed)
+        let todo = plan
+        let allowed = area
+        let home = Self.home
+        let outcome = await Task.detached(priority: .userInitiated) { () -> CleanResult in
+            Cleaner.run(todo, area: allowed, home: home)
         }.value
         cleaning = false
-        message = "Liberado \(Self.format(outcome.freed))"
-            + (outcome.failed > 0 ? " · \(outcome.failed) item(ns) não puderam ser removidos" : "")
+        message = Self.summary(outcome)
         await scan()
         if scannedOnce { await scanProjects() }
+    }
+
+    private static func summary(_ result: CleanResult) -> String {
+        var text = "Removido \(format(result.removedBytes)) · o disco ganhou \(format(result.gainedBytes))"
+        if result.removedBytes > 100_000_000 && result.gainedBytes < result.removedBytes / 2 {
+            text += " (o resto pode ser arquivo compartilhado ou snapshot do Time Machine)"
+        }
+        if result.skippedActive > 0 { text += " · \(result.skippedActive) mantido(s): voltaram a ser usados" }
+        if result.failed > 0 { text += " · \(result.failed) não puderam ser removidos" }
+        return text
     }
 
     // MARK: - Crescimento e memória
@@ -281,15 +304,16 @@ final class CleanerModel: ObservableObject {
 
     func removeProjectRoot(_ url: URL) {
         projectRoots.removeAll { $0 == url }
-        artifacts.removeAll { $0.url.path.hasPrefix(url.path + "/") }
-        worktrees.removeAll { $0.repo == url || $0.repo.path.hasPrefix(url.path + "/") }
-        branchRepos.removeAll { $0.repo == url || $0.repo.path.hasPrefix(url.path + "/") }
+        let prefix = url.path + "/"
+        artifacts.removeAll { $0.item.path.hasPrefix(prefix) }
+        worktrees.removeAll { $0.repo == url.path || $0.repo.hasPrefix(prefix) }
+        branchRepos.removeAll { $0.repo == url.path || $0.repo.hasPrefix(prefix) }
     }
 
     // MARK: - Branches locais
 
     func branchCount(_ entry: RepoBranches) -> Int {
-        entry.merged.count + (branchIncludeGone ? entry.gone.count : 0)
+        entry.candidates(includeGone: branchIncludeGone).count
     }
 
     var branchRows: [RepoBranches] {
@@ -329,28 +353,32 @@ final class CleanerModel: ObservableObject {
         removedBranches = []
         let includeGone = branchIncludeGone
         let runGC = branchRunGC
-        let allowed = [FileManager.default.homeDirectoryForCurrentUser.path]
-            + projectRoots.map { $0.path }
-        let outcome = await Task.detached(priority: .userInitiated) {
-            BranchScanner.remove(chosen, includeGone: includeGone, runGC: runGC, allowedPrefixes: allowed)
+        let allowed = area
+        let outcomes = await Task.detached(priority: .userInitiated) { () -> [BranchOutcome] in
+            chosen.map { BranchScanner.remove($0, includeGone: includeGone, runGC: runGC, area: allowed) }
         }.value
         cleaningBranches = false
-        removedBranches = outcome.removed
-        var text = "\(outcome.removed.count) branch(es) locais removidas"
-        if outcome.freed > 0 { text += " · liberado \(Self.format(outcome.freed)) no .git" }
-        if outcome.failed > 0 { text += " · \(outcome.failed) mantida(s) por segurança" }
+        removedBranches = outcomes.flatMap { $0.removed }
+        let kept = outcomes.reduce(0) { $0 + $1.kept.count }
+        var freed: Int64 = 0
+        for (entry, outcome) in zip(chosen, outcomes) {
+            if let after = outcome.gitSizeAfter { freed += max(0, entry.gitSize - after) }
+        }
+        var text = "\(removedBranches.count) branch(es) locais removidas"
+        if freed > 0 { text += " · .git \(Self.format(freed)) menor" }
+        if kept > 0 { text += " · \(kept) mantida(s) por segurança" }
         message = text
         branchSelected = []
-        branchRepos = await BranchScanner.scan(roots: projectRoots)
-        await scan()
+        await scanProjects()
     }
 
     func scanProjects() async {
         guard !projectRoots.isEmpty, !scanningProjects else { return }
         scanningProjects = true
-        artifacts = await ProjectScanner.scan(roots: projectRoots)
-        worktrees = await WorktreeScanner.scan(roots: projectRoots)
-        branchRepos = await BranchScanner.scan(roots: projectRoots)
+        let report = await ProjectScanner.scan(roots: projectRoots.map { $0.path }, area: area)
+        artifacts = report.artifacts
+        worktrees = report.worktrees
+        branchRepos = report.branches
         let known = Set(branchRepos.map { $0.repo })
         branchSelected = branchSelected.intersection(known)
         scannedOnce = true

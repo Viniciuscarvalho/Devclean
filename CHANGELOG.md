@@ -6,6 +6,29 @@ The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and 
 
 ## [Unreleased]
 
+## [1.6.0]
+
+### Changed
+- **One set of rules.** The app and the command line now share `DevCleanCore`. The bash cleaner was replaced by a
+  Swift CLI with the same flags; `scripts/devclean.sh` still works and existing daily jobs keep running.
+- Lighter scans: projects are walked once instead of three times, reopening the menu within 10 minutes reuses the
+  last measurement, and the info-only folders are measured only when that section is open.
+- The result shows what was removed **and** how much free space the disk really gained.
+- Universal download (Apple silicon and Intel). The CLI ships inside the app and as a separate zip.
+- Categories for tools that are not on your Mac are hidden.
+- CLI: Homebrew cleaning now only deletes old downloads. It no longer runs `brew cleanup`, which also removed old
+  installed versions.
+- App: logs are judged file by file, as the CLI already did.
+
+### Fixed
+- Age and safety are checked again right before deleting, so something you went back to using is kept.
+- A cache folder that is a symbolic link to outside your home folder is left alone.
+- The contents of a worktree about to be removed are no longer counted twice.
+- Hard links are counted once.
+
+### Added
+- Unit tests for the rules, run on Linux and macOS.
+
 ## [1.5.1]
 
 Safety fixes. If you use 1.5.0, please update.
@@ -62,7 +85,8 @@ Safety fixes. If you use 1.5.0, please update.
 ### Project
 - MIT license, CI (ShellCheck, smoke tests, macOS build), release workflow on `v*` tags.
 
-[Unreleased]: https://github.com/Viniciuscarvalho/devclean/compare/v1.5.1...HEAD
+[Unreleased]: https://github.com/Viniciuscarvalho/devclean/compare/v1.6.0...HEAD
+[1.6.0]: https://github.com/Viniciuscarvalho/devclean/compare/v1.5.1...v1.6.0
 [1.5.1]: https://github.com/Viniciuscarvalho/devclean/compare/v1.5.0...v1.5.1
 [1.5.0]: https://github.com/Viniciuscarvalho/devclean/compare/v1.4.0...v1.5.0
 [1.4.0]: https://github.com/Viniciuscarvalho/devclean/releases/tag/v1.4.0

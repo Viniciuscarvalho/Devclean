@@ -17,9 +17,9 @@ concurrency:
 
 jobs:
   scripts:
-    name: Shell scripts (lint + tests)
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
+    name: Core and CLI (lint + tests)
+    runs-on: ubuntu-latest   # a imagem já vem com o Swift
+    timeout-minutes: 10
     steps:
       # Este repositório usa objetos SHA-256, que o actions/checkout ainda não suporta.
       - name: Checkout
@@ -38,5 +38,7 @@ jobs:
           done
       - name: ShellCheck
         run: shellcheck -s bash --severity=warning scripts/*.sh tests/*.sh Resources/make-icon.sh
-      - name: Smoke tests (fake HOME)
-        run: tests/smoke.sh
+      - name: Unit tests (DevCleanCore)
+        run: swift test
+      - name: Smoke tests (CLI on a fake HOME)
+        run: DEVCLEAN_BIN="$PWD/.build/debug/devclean-cli" tests/smoke.sh
