@@ -231,8 +231,8 @@ flowchart TD
 - A CLI faz simulação por padrão; o app pede confirmação.
 - Nada fora de `$HOME` (ou das pastas que você escolher) é apagado, e nunca a própria `$HOME`.
 - Sem rede e sem telemetria. Só chama ferramentas que você já tem (`git`, `xcrun`, `docker`).
-- As regras estão em [CONTRIBUTING.md](CONTRIBUTING.md#safety-rules) e são exercitadas pelo
-  `tests/smoke.sh`, que roda o limpador numa `$HOME` falsa e descartável.
+- As regras estão em [CONTRIBUTING.md](CONTRIBUTING.md#safety-rules) e vivem num lugar só, `Sources/DevCleanCore`,
+  usado pelo app e pela CLI. Os testes unitários e o `tests/smoke.sh` as exercitam numa `$HOME` falsa.
 
 ## O disco está enchendo rápido? Comece aqui
 
@@ -363,7 +363,8 @@ os próximos passos mais realistas.
 <details>
 <summary><b>Funciona em Mac Intel? E em macOS mais antigo?</b></summary>
 
-O alvo é macOS 13+. O build roda em máquinas Apple silicon; um build Intel ainda não foi verificado.
+O alvo é macOS 13+. Desde a 1.6 o download é universal (Apple silicon e Intel). O CI compila os
+dois, mas a parte Intel ainda não foi testada num Mac Intel de verdade.
 
 </details>
 
@@ -386,14 +387,14 @@ rm -rf /Applications/DevClean.app ~/.devclean   # o app e o histórico
 - [ ] Capturas de tela neste README
 - [ ] Mais alvos: Flutter / Dart, Unity, caches da JetBrains, Bazel
 - [ ] Visão por simulador com tamanhos
-- [ ] Verificação do build para Intel
+- [ ] Confirmação num Mac Intel de verdade
 
 Ideias e relatos de caches são bem-vindos: veja o [CONTRIBUTING.md](CONTRIBUTING.md).
 
 ## Contribuindo
 
 Pull requests são bem-vindos. Leia o [CONTRIBUTING.md](CONTRIBUTING.md) antes, principalmente as
-[regras de segurança](CONTRIBUTING.md#safety-rules). Rode `tests/smoke.sh` antes de abrir um PR.
+[regras de segurança](CONTRIBUTING.md#safety-rules). Rode `swift test` e `tests/smoke.sh` antes de abrir um PR.
 
 ## Licença
 
