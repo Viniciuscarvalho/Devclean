@@ -53,11 +53,13 @@ These are invariants. A change that weakens one will not be merged.
    removed only next to a marker file (`package.json`, `Podfile`, `settings.gradle`, `Cargo.toml`, ...).
 3. **Respect "in use".** Skip items with recent activity; skip DerivedData while Xcode is open.
 4. **Git worktrees** are removed only if: not locked, no uncommitted or untracked-and-not-ignored
-   files, no commits that exist only locally, and no recent activity. Use `git worktree remove`
+   files, no commits that exist only locally, no git-ignored file that exists only there (`.env`, keys;
+   regenerable folders such as `node_modules` do not count), and no recent activity. Use `git worktree remove`
    **without** `--force`. Never touch the main worktree. Branches stay.
    **Local branches** (opt-in) are deleted only if: not current, not in any worktree, not protected,
    already inside the base branch (or, opt-in, upstream gone), and idle 14+ days. Local only: no
-   `push --delete`, no `fetch`. `git gc` never uses `--prune=now`.
+   `push --delete`, no `fetch`. The commit is saved under
+   `refs/devclean/backup` for 30 days before the branch is deleted, and the hash is always shown.
 5. **Never delete user data stores** — Docker/Colima volumes, simulators' data (except through
    `simctl`), AVDs, Ollama models, Time Machine data. Show the size, link the official way to shrink it.
 6. **Dry run first.** The CLI changes nothing without `--apply`; the app asks before deleting.
@@ -65,13 +67,12 @@ These are invariants. A change that weakens one will not be merged.
 
 ## CI cost
 
-macOS runner minutes cost about 10x those of Linux, so CI is split on purpose:
+Standard runners are free for public repositories, but keep runs short and scoped anyway:
 
 - `ci.yml` (Linux, ~1 min): syntax check, ShellCheck, `tests/smoke.sh`. Runs on every PR.
-- `macos.yml` (macOS): builds the app. It does **not** run on pull requests. It runs on pushes to `main` that
-  change `Sources/`, `Resources/`, `Package.swift` or the build scripts, or manually (Actions > macOS build >
-  Run workflow). It has a 12-minute timeout and cancels superseded runs. Contributors should run
-  `scripts/build-app.sh` locally before opening a PR.
+- `macos.yml` (macOS): runs `tests/smoke.sh` with the system bash 3.2 and builds the app. Runs on PRs and
+  pushes to `main` that change the app, the scripts or the tests. 12-minute timeout, superseded runs are
+  cancelled. If the repository ever becomes private, drop its `pull_request` trigger.
 - `release.yml`: only on `v*` tags.
 
 The repository uses SHA-256 git objects, which `actions/checkout` does not support yet, so the workflows

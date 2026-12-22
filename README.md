@@ -161,7 +161,9 @@ them up to 6 levels deep and lists artifact types with sizes. An artifact is onl
 
 Agent tools often leave a worktree per run. DevClean finds them with `git worktree list` and removes one
 only if **all** of this holds: it is not locked, has no uncommitted or untracked (non-ignored) files, has
-no commits that exist only locally, and nothing in it changed recently. It uses `git worktree remove`
+no commits that exist only locally, has no git-ignored file that exists only there (a `.env`, a key; an
+identical copy of the main project's file or `node_modules` does not count), and nothing in it changed
+recently. It uses `git worktree remove`
 without `--force`, never touches the main worktree, and your branches stay.
 
 </details>
@@ -181,7 +183,8 @@ touched, there is no `fetch` or `push`. Each deletion prints the hash so you can
 
 Squash-merged PRs are not "merged" for git. Opt in with `--branch-gone` (app: a checkbox) to also remove
 branches whose remote was deleted; run `git fetch --prune` in the project first so git knows which ones.
-`--gc` runs a plain `git gc` (no `--prune=now`, so recovery keeps working).
+Before deleting, the commit is saved under `refs/devclean/backup` for 30 days, so the hash keeps working
+even after `--gc`. The app lists the removed branches with a button that copies the restore commands.
 
 </details>
 
@@ -304,8 +307,8 @@ scripts/devclean-audit.sh --big      # also lists files over 1 GB in your home f
 | `--worktree-days N` | Worktrees must be idle for `N` days (default 7) |
 | `--root DIR` | Where to look for git repositories (repeatable; default `~/Developer`) |
 | `--no-worktrees` | Leave worktrees alone |
-| `--branches` | Also clean merged **local** branches (never the remote) |
-| `--repo DIR` | Limit `--branches` to one project (repeatable) |
+| `--branches` | The normal cleaning **plus** merged **local** branches (never the remote) |
+| `--repo DIR` | **Only** the branches of this project; no cache is touched (repeatable) |
 | `--branch-days N` | Branches must be idle for `N` days (default 14) |
 | `--branch-gone` | Include branches whose remote was deleted (squash merges) |
 | `--gc` | Run `git gc` in those repositories afterwards |

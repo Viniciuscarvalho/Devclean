@@ -47,6 +47,8 @@ final class CleanerModel: ObservableObject {
     @Published var branchIncludeGone = false
     @Published var branchRunGC = false
     @Published var cleaningBranches = false
+    /// Branches apagadas na última limpeza, para mostrar como recuperar.
+    @Published var removedBranches: [RemovedBranch] = []
 
     // --- crescimento do disco e memória ---
     @Published var growth: [HistorySample] = []
@@ -281,6 +283,7 @@ final class CleanerModel: ObservableObject {
         projectRoots.removeAll { $0 == url }
         artifacts.removeAll { $0.url.path.hasPrefix(url.path + "/") }
         worktrees.removeAll { $0.repo == url || $0.repo.path.hasPrefix(url.path + "/") }
+        branchRepos.removeAll { $0.repo == url || $0.repo.path.hasPrefix(url.path + "/") }
     }
 
     // MARK: - Branches locais
@@ -310,12 +313,20 @@ final class CleanerModel: ObservableObject {
         if on { branchSelected.insert(entry.repo) } else { branchSelected.remove(entry.repo) }
     }
 
+    func copyRestoreCommands() {
+        let text = removedBranches.map { $0.restoreCommand }.joined(separator: "\n")
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
+        message = "Comandos copiados. Cole no Terminal para recuperar."
+    }
+
     func cleanBranches() async {
         guard !cleaningBranches, !cleaning else { return }
         let chosen = selectedBranchRepos
         guard !chosen.isEmpty else { return }
         cleaningBranches = true
         message = nil
+        removedBranches = []
         let includeGone = branchIncludeGone
         let runGC = branchRunGC
         let allowed = [FileManager.default.homeDirectoryForCurrentUser.path]
@@ -324,7 +335,8 @@ final class CleanerModel: ObservableObject {
             BranchScanner.remove(chosen, includeGone: includeGone, runGC: runGC, allowedPrefixes: allowed)
         }.value
         cleaningBranches = false
-        var text = "\(outcome.removed) branch(es) locais removidas"
+        removedBranches = outcome.removed
+        var text = "\(outcome.removed.count) branch(es) locais removidas"
         if outcome.freed > 0 { text += " · liberado \(Self.format(outcome.freed)) no .git" }
         if outcome.failed > 0 { text += " · \(outcome.failed) mantida(s) por segurança" }
         message = text

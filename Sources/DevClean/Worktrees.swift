@@ -26,6 +26,16 @@ enum WorktreeScanner {
         "node_modules", "Pods", ".build", "DerivedData", "build", ".gradle", ".next", "target", ".venv",
     ]
 
+    /// Conteúdo ignorado pelo git que se recria sozinho. Mesma lista do devclean.sh (regenerable).
+    private static let regenerableNames: Set<String> = [
+        "node_modules", "Pods", ".build", "build", "dist", "out", "target", "DerivedData",
+        ".gradle", ".kotlin", ".next", ".nuxt", ".svelte-kit", ".turbo", ".vite", ".parcel-cache",
+        ".expo", ".dart_tool", ".swiftpm", "xcuserdata", ".venv", "venv", "__pycache__",
+        ".pytest_cache", ".mypy_cache", ".ruff_cache", ".cache", "coverage",
+        ".DS_Store", ".eslintcache", "next-env.d.ts",
+    ]
+    private static let regenerableSuffixes = [".tsbuildinfo", ".pyc", ".log"]
+
     private struct Block {
         var path = ""
         var branch = ""
@@ -49,7 +59,8 @@ enum WorktreeScanner {
         // Lê tudo antes de esperar: evita travar se a saída encher o buffer do pipe.
         let data = pipe.fileHandleForReading.readDataToEndOfFile()
         p.waitUntilExit()
-        let text = String(data: data, encoding: .utf8) ?? ""
+        // Nunca devolve "" por causa de um nome fora do UTF-8: vazio significaria "limpa".
+        let text = String(decoding: data, as: UTF8.self)
         return (p.terminationStatus == 0, text.trimmingCharacters(in: .whitespacesAndNewlines))
     }
 
@@ -119,6 +130,36 @@ enum WorktreeScanner {
         }
     }
 
+    /// Motivo para manter a worktree, ou nil se nada se perde ao removê-la.
+    private static func unsafeReason(_ wt: URL, repo: URL) -> String? {
+        let status = git(["status", "--porcelain", "--untracked-files=normal"], in: wt)
+        if !status.ok { return "não deu para ler o estado" }
+        if !status.out.isEmpty { return "alterações não commitadas" }
+        let ahead = git(["log", "--oneline", "-n", "1", "HEAD", "--not", "--remotes"], in: wt)
+        if !ahead.ok || !ahead.out.isEmpty { return "commits fora do remoto" }
+        return preciousIgnored(wt, repo: repo)
+    }
+
+    /// Arquivos ignorados (.env, chaves, notas) não aparecem no `git status`, mas somem junto com
+    /// a worktree. Uma cópia idêntica à do projeto principal não conta: nada se perde.
+    private static func preciousIgnored(_ wt: URL, repo: URL) -> String? {
+        let listing = git(["status", "--porcelain", "-z", "--ignored", "--untracked-files=normal"], in: wt)
+        if !listing.ok { return "não deu para ler os arquivos ignorados" }
+        let fm = FileManager.default
+        for entry in listing.out.split(separator: "\0") where entry.hasPrefix("!! ") {
+            let relative = String(entry.dropFirst(3))
+            let name = (relative as NSString).lastPathComponent
+            if regenerableNames.contains(name) { continue }
+            if regenerableSuffixes.contains(where: { name.hasSuffix($0) }) { continue }
+            let mine = wt.appendingPathComponent(relative).path
+            let main = repo.appendingPathComponent(relative).path
+            let type = (try? fm.attributesOfItem(atPath: mine))?[.type] as? FileAttributeType
+            if type == .typeRegular && fm.contentsEqual(atPath: mine, andPath: main) { continue }
+            return "\(relative) só existe nela"
+        }
+        return nil
+    }
+
     private static func inspect(repo: URL) -> [WorktreeInfo] {
         let listing = git(["worktree", "list", "--porcelain"], in: repo)
         guard listing.ok else { return [] }
@@ -131,20 +172,7 @@ enum WorktreeScanner {
             guard wt.path.hasPrefix(home),
                   FileManager.default.fileExists(atPath: wt.path) else { continue }
 
-            var reason: String? = nil
-            if block.locked {
-                reason = "bloqueada"
-            } else {
-                let status = git(["status", "--porcelain"], in: wt)
-                if !status.ok {
-                    reason = "não deu para ler o estado"
-                } else if !status.out.isEmpty {
-                    reason = "alterações não commitadas"
-                } else {
-                    let ahead = git(["log", "--oneline", "-n", "1", "HEAD", "--not", "--remotes"], in: wt)
-                    if !ahead.ok || !ahead.out.isEmpty { reason = "commits fora do remoto" }
-                }
-            }
+            let reason: String? = block.locked ? "bloqueada" : unsafeReason(wt, repo: repo)
 
             let activity = DiskOps.lastActivity(wt, skippingChildren: artifactNames)
             let size: Int64 = reason == nil ? DiskOps.directorySize(wt) : 0
@@ -170,6 +198,8 @@ enum WorktreeScanner {
         for wt in list {
             let allowed = prefixes.contains(where: { wt.path.path.hasPrefix($0) })
             guard allowed, wt.keepReason == nil else { failed += 1; continue }
+            // Confere de novo: algo pode ter mudado desde a varredura.
+            guard unsafeReason(wt.path, repo: wt.repo) == nil else { failed += 1; continue }
             // Sem --force: o git recusa se achar alterações ou arquivos novos.
             let result = git(["worktree", "remove", wt.path.path], in: wt.repo)
             if result.ok {

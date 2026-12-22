@@ -1,8 +1,8 @@
 name: macOS build
 
-# Runner de macOS é caro em minutos, então NÃO roda em pull requests.
-# Roda quando algo que entra no app muda na main, ou manualmente
-# (Actions > macOS build > Run workflow).
+# Runners padrão são gratuitos em repositório público. Se o repositório virar privado,
+# tire o pull_request: minuto de macOS é bem mais caro que o de Linux.
+# Só roda quando muda algo que entra no app ou nos scripts.
 
 on:
   push:
@@ -13,6 +13,16 @@ on:
       - "Resources/**"
       - "scripts/build-app.sh"
       - "scripts/devclean-watch.sh"
+      - "scripts/devclean.sh"
+      - "tests/**"
+  pull_request:
+    paths:
+      - "Sources/**"
+      - "Package.swift"
+      - "Resources/**"
+      - "scripts/**"
+      - "tests/**"
+      - ".github/workflows/macos.yml"
   workflow_dispatch:
 
 permissions:
@@ -30,11 +40,17 @@ jobs:
     steps:
       # Este repositório usa objetos SHA-256, que o actions/checkout ainda não suporta.
       - name: Checkout
+        env:
+          PR_NUMBER: ${{ github.event.pull_request.number }}
         run: |
           git init -q --object-format=sha256 .
           git remote add origin "https://github.com/${GITHUB_REPOSITORY}.git"
-          git fetch -q --depth=1 origin "$GITHUB_SHA"
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then REF="refs/pull/${PR_NUMBER}/head"; else REF="$GITHUB_SHA"; fi
+          git fetch -q --depth=1 origin "$REF"
           git checkout -q FETCH_HEAD
+      # O bash 3.2 e o find/date do BSD são os que o usuário tem de verdade.
+      - name: Smoke tests on macOS (fake HOME)
+        run: /bin/bash tests/smoke.sh
       - name: Build DevClean.app
         run: scripts/build-app.sh
       - name: Check the bundle

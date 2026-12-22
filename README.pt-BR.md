@@ -157,8 +157,9 @@ percorre até 6 níveis e lista os tipos de artefato com tamanhos. Um artefato s
 
 Ferramentas de agentes costumam deixar uma worktree por execução. O DevClean as encontra com
 `git worktree list` e só remove uma se **tudo** isto valer: não está bloqueada, não tem arquivos
-alterados ou novos (fora do .gitignore), não tem commits que existam só localmente e nada nela mudou
-recentemente. Usa `git worktree remove` sem `--force`, nunca toca na worktree principal e seus branches
+alterados ou novos (fora do .gitignore), não tem commits que existam só localmente, não tem arquivo
+ignorado que só exista nela (um `.env`, uma chave; cópia idêntica à do projeto principal ou `node_modules`
+não contam) e nada nela mudou recentemente. Usa `git worktree remove` sem `--force`, nunca toca na worktree principal e seus branches
 continuam.
 
 </details>
@@ -176,8 +177,9 @@ e ela não mudou nos últimos 14 dias. Branches remotas nunca são tocadas, sem 
 mostra o hash para recuperar com `git branch <nome> <hash>`.
 
 PR com squash não conta como "mesclada" para o git. Ative `--branch-gone` (no app, uma caixa) para remover
-também branches cujo remoto foi apagado; rode `git fetch --prune` no projeto antes. O `--gc` roda um `git gc`
-simples (sem `--prune=now`, então a recuperação continua possível).
+também branches cujo remoto foi apagado; rode `git fetch --prune` no projeto antes. Antes de apagar, o
+commit é guardado em `refs/devclean/backup` por 30 dias, então o hash funciona mesmo depois do `--gc`. O app
+lista as branches removidas, com um botão que copia os comandos para recuperar.
 
 </details>
 
@@ -301,8 +303,8 @@ scripts/devclean-audit.sh --big      # lista também arquivos acima de 1 GB na s
 | `--worktree-days N` | Worktrees precisam estar paradas há `N` dias (padrão 7) |
 | `--root PASTA` | Onde procurar repositórios git (repetível; padrão `~/Developer`) |
 | `--no-worktrees` | Não mexe em worktrees |
-| `--branches` | Limpa também branches **locais** já mescladas (nunca o remoto) |
-| `--repo PASTA` | Limita `--branches` a um projeto (repetível) |
+| `--branches` | A limpeza normal **mais** as branches **locais** já mescladas (nunca o remoto) |
+| `--repo PASTA` | **Só** as branches deste projeto; nenhum cache é tocado (repetível) |
 | `--branch-days N` | Branches precisam estar paradas há `N` dias (padrão 14) |
 | `--branch-gone` | Inclui branches cujo remoto foi apagado (squash) |
 | `--gc` | Roda `git gc` nesses repositórios depois |
